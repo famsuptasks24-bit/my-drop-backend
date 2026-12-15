@@ -265,7 +265,23 @@ async function handleApi(request, env, url) {
       return json({ok:true,invoice});
     } catch(e) { return json({ok:false,error:e.message||"Could not read payment status"},404); }
   }
-  if (method==="POST" && path==="/api/payments/cancel") {\n    try {\n      const b=await bodyJson(request), user=await verifyInitData(b.initData,env.TELEGRAM_BOT_TOKEN);\n      if(!user)return json({ok:false,error:"Invalid or expired Telegram initData"},401);\n      if(!env.PAYMENTS_DB)return json({ok:false,error:"Payment database is not connected"},503);\n      const id=String(b.invoiceId||"");\n      if(!/^[0-9a-f-]{36}$/i.test(id))return json({ok:false,error:"Invalid invoice ID"},400);\n      const result=await env.PAYMENTS_DB.prepare("UPDATE payment_invoices SET status='cancelled' WHERE invoice_id=? AND telegram_id=? AND status='pending'").bind(id,user.id).run();\n      if(Number(result?.meta?.changes||0)!==1){\n        const row=await env.PAYMENTS_DB.prepare("SELECT status FROM payment_invoices WHERE invoice_id=? AND telegram_id=?").bind(id,user.id).first();\n        if(!row)return json({ok:false,error:"Invoice not found"},404);\n        return json({ok:false,error:"This invoice cannot be cancelled because its status is "+row.status},409);\n      }\n      return json({ok:true,status:"cancelled"});\n    } catch(e) { return json({ok:false,error:e.message||"Could not cancel invoice"},400); }\n  }\n  if (method==="POST" && path==="/api/auth") {
+  if (method==="POST" && path==="/api/payments/cancel") {
+    try {
+      const b=await bodyJson(request), user=await verifyInitData(b.initData,env.TELEGRAM_BOT_TOKEN);
+      if(!user)return json({ok:false,error:"Invalid or expired Telegram initData"},401);
+      if(!env.PAYMENTS_DB)return json({ok:false,error:"Payment database is not connected"},503);
+      const id=String(b.invoiceId||"");
+      if(!/^[0-9a-f-]{36}$/i.test(id))return json({ok:false,error:"Invalid invoice ID"},400);
+      const result=await env.PAYMENTS_DB.prepare("UPDATE payment_invoices SET status='cancelled' WHERE invoice_id=? AND telegram_id=? AND status='pending'").bind(id,user.id).run();
+      if(Number(result?.meta?.changes||0)!==1){
+        const row=await env.PAYMENTS_DB.prepare("SELECT status FROM payment_invoices WHERE invoice_id=? AND telegram_id=?").bind(id,user.id).first();
+        if(!row)return json({ok:false,error:"Invoice not found"},404);
+        return json({ok:false,error:"This invoice cannot be cancelled because its status is "+row.status},409);
+      }
+      return json({ok:true,status:"cancelled"});
+    } catch(e) { return json({ok:false,error:e.message||"Could not cancel invoice"},400); }
+  }
+  if (method==="POST" && path==="/api/auth") {
     try {
       const b=await bodyJson(request), user=await verifyInitData(b.initData,env.TELEGRAM_BOT_TOKEN);
       if (!user) return json({ok:false,error:"Invalid or expired Telegram initData"},401);
