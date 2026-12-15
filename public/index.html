@@ -59,8 +59,16 @@
 <p>Need more rewarded-ad opportunities? Upgrade your limit by <strong>+10 ads per 4-hour cycle</strong> for <strong>0.03 USDT</strong>.</p>
 <p><strong>Accepted USDT networks:</strong></p>
 <div class="refbox" style="margin-top:8px;line-height:1.9">TON · TRON (TRC20) · BNB Smart Chain (BEP20) · Ethereum (ERC20)</div>
-<button class="secondary full" disabled>Payment setup coming soon</button>
-<p class="muted">These networks are listed as accepted payment options. Payments are not active yet. Do not send USDT until the official in-app payment flow is available.</p>
+<label for="adsPaymentNetwork">Choose payment network</label>
+<select id="adsPaymentNetwork" class="input full" style="margin:8px 0 10px">
+<option value="TON">TON · USDT (TON)</option>
+<option value="TRON">TRON · USDT (TRC20)</option>
+<option value="BSC">BNB Smart Chain · Binance-Peg BSC-USD (BEP20)</option>
+<option value="ETHEREUM">Ethereum · USDT (ERC20)</option>
+</select>
+<button class="primary full" id="createAdsInvoiceButton" onclick="createAdsPaymentInvoice()">Create payment invoice · $0.03</button>
+<div id="adsPaymentInvoice" class="refbox" style="display:none;margin-top:12px;overflow-wrap:anywhere"></div>
+<p class="muted">Only send the exact amount shown, using the selected network and token. Invoices expire after 30 minutes. Never send funds to an address from a message or outside this Mini App.</p>
 </div>
 <div class="notice">Your DROP mining balance is intended to be recorded for future token distribution. Token distribution is not live yet. Keep your account details safe.</div>
 </section>
@@ -93,6 +101,8 @@
 <nav class="nav"><button class="active" data-page="home"><span>⌂</span>Home</button><button data-page="quests"><span>✦</span>Quests</button><button data-page="tasks"><span>☷</span>Tasks</button><button data-page="squad"><span>♧</span>Squad</button><button data-page="wallet"><span>◈</span>Wallet</button></nav>
 <script>
 const tg=window.Telegram&&window.Telegram.WebApp;let authedUser=null;let currentInitData="";const bridgeUrl=new URLSearchParams(location.search).get("bridge")||"";let accountState=null;let adsgramController=null;
+let activePaymentInvoice=null;
+let paymentPollTimer=null;
 function notifyReferral(count,reward){
  const n=Math.max(1,Number(count)||1),amount=Math.max(0,Number(reward)||n*250);
  const el=document.createElement('div');el.className='referral-toast';el.setAttribute('role','status');
@@ -148,8 +158,9 @@ async function refreshBalance(){
    if(!currentInitData)throw new Error('Open My Drop inside Telegram to load your account.');
    const data=await postJson('/api/balance',{initData:currentInitData,bridgeUrl});
    accountState=data;miningBaseBalance=Number(data.balance||0);miningSyncedAt=Date.now()/1000;lastBalanceSyncAt=Date.now();
-   const adCount=Math.min(5,Number(data.ads_count||0));
-   document.getElementById('adsStatus').textContent=(5-adCount)+' ads remaining in this 4-hour cycle · +50 DROP each';
+   const adsLimit=Math.max(5,Number(data.ads_limit||5));
+   const adCount=Math.min(adsLimit,Number(data.ads_count||0));
+   document.getElementById('adsStatus').textContent=(adsLimit-adCount)+' ads remaining in this 4-hour cycle · limit '+adsLimit+' · +50 DROP each';
    status.textContent=data.mining_active?'Mining active · +10 DROP every 5 minutes':'Mining paused · tap START to earn';
    setMiningVisual(data.mining_active===true);renderMiningBalance();
    document.getElementById('refStat').textContent=Number(data.referrals||0);
@@ -181,7 +192,8 @@ async function watchAdsgram(){
  if(!currentInitData){notify('Open My Drop inside Telegram to watch rewarded ads.');return}
  if(!window.Adsgram){notify('Adsgram could not load. Please try again later.');return}
  const before=Number(accountState&&accountState.ads_count||0);
- if(before>=5){notify('You have reached your 5-ad limit for this 4-hour cycle.');return}
+ const adsLimit=Math.max(5,Number(accountState&&accountState.ads_limit||5));
+ if(before>=adsLimit){notify('You have reached your '+adsLimit+'-ad limit for this 4-hour cycle.');return}
  btn.disabled=true;btn.textContent='Loading ad…';
  try{
   if(!adsgramController)adsgramController=window.Adsgram.init({blockId:'65741'});
@@ -198,6 +210,57 @@ async function watchAdsgram(){
   btn.disabled=false;btn.textContent='Watch ad · +50 DROP';
  }
 }
+
+async function createAdsPaymentInvoice(){
+ const btn=document.getElementById('createAdsInvoiceButton'),box=document.getElementById('adsPaymentInvoice');
+ if(!currentInitData){notify('Open My Drop inside Telegram to create a payment invoice.');return}
+ btn.disabled=true;btn.textContent='Creating secure invoice…';
+ try{
+  const network=document.getElementById('adsPaymentNetwork').value;
+  const data=await postJson('/api/payments/create',{initData:currentInitData,bridgeUrl,network});
+  if(!data.ok||!data.invoice)throw new Error(data.error||'Could not create invoice');
+  activePaymentInvoice=data.invoice;
+  renderAdsPaymentInvoice(data.invoice);
+  if(paymentPollTimer)clearInterval(paymentPollTimer);
+  paymentPollTimer=setInterval(checkAdsPaymentStatus,5000);
+  notify(data.existing?'Your active invoice is ready.':'Payment invoice created. Send the exact amount shown.');
+ }catch(e){notify(e.message||'Payment invoice could not be created')}
+ finally{btn.disabled=false;btn.textContent='Create payment invoice · $0.03'}
+}
+function renderAdsPaymentInvoice(inv){
+ const box=document.getElementById('adsPaymentInvoice');
+ const labels={TON:'USDT on TON',TRON:'USDT · TRC20',BSC:'Binance-Peg BSC-USD · BEP20',ETHEREUM:'USDT · ERC20'};
+ box.style.display='block';
+ box.innerHTML='<b>Payment invoice · '+labels[inv.network]+'</b>'+
+  '<p style="margin:8px 0"><strong>Send exactly '+escapeTaskText(inv.amount_display)+' '+(inv.network==='BSC'?'BSC-USD':'USDT')+'</strong></p>'+
+  '<p style="margin:6px 0">Network: '+escapeTaskText(inv.network)+'</p>'+
+  '<p style="margin:6px 0">Receiving address:<br><code>'+escapeTaskText(inv.recipient)+'</code></p>'+
+  '<button class="secondary" onclick="copyPaymentText(\''+escapeTaskText(inv.recipient)+'\')">Copy address</button>'+
+  '<p style="margin:8px 0">Token contract:<br><code>'+escapeTaskText(inv.token_contract)+'</code></p>'+
+  '<button class="secondary" onclick="copyPaymentText(\''+escapeTaskText(inv.token_contract)+'\')">Copy token contract</button>'+
+  '<p id="adsPaymentStatus" style="margin-top:10px">Status: waiting for payment confirmation</p>'+
+  '<small>Invoice ID: '+escapeTaskText(inv.invoice_id)+'</small>';
+}
+function copyPaymentText(value){if(navigator.clipboard?.writeText)navigator.clipboard.writeText(value).then(()=>notify('Copied.')).catch(()=>notify('Could not copy; please select the text.'));else notify('Please select and copy the text.')}
+async function checkAdsPaymentStatus(){
+ if(!activePaymentInvoice||!currentInitData)return;
+ try{
+  const d=await postJson('/api/payments/status',{initData:currentInitData,invoiceId:activePaymentInvoice.invoice_id});
+  const inv=d.invoice||{};
+  const el=document.getElementById('adsPaymentStatus');
+  if(el)el.textContent='Status: '+String(inv.status||'pending').replace('_',' ');
+  if(inv.status==='credited'){
+   clearInterval(paymentPollTimer);paymentPollTimer=null;
+   if(el)el.textContent='Payment confirmed! Your +10 ads upgrade has been credited.';
+   notify('Payment confirmed! Your ads limit has been upgraded by 10 for this cycle.');
+   await refreshBalance();
+  }else if(inv.status==='expired'){
+   clearInterval(paymentPollTimer);paymentPollTimer=null;
+   if(el)el.textContent='Invoice expired. Create a new invoice; do not send to this one.';
+  }
+ }catch(e){console.warn('Payment status check failed',e)}
+}
+
 async function claimChannelQuest(){
  const btn=document.getElementById('channelQuestButton');btn.disabled=true;
  try{
