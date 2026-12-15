@@ -22,7 +22,7 @@ function sendApp(res) {
     if (error) return sendJson(res, 500, { ok: false, error: "Mini App could not be loaded" });
     res.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
-      "content-length": html.length,
+      "content-length": Buffer.byteLength(html),
       "cache-control": "no-cache"
     });
     res.end(html);
