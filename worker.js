@@ -13,7 +13,19 @@ const PAYMENT_NETWORKS = {
   ETHEREUM: { decimals: 6, recipient: "0x86B6641796Fe031E0e1135b37a6BB271786b07Fe", contract: "0xdAC17F958D2ee523a2206206994597C13D831ec7", provider: "evm", chainId: 1 },
   BSC: { decimals: 18, recipient: "0x86B6641796Fe031E0e1135b37a6BB271786b07Fe", contract: "0x55d398326f99059fF775485246999027B3197955", provider: "evm", chainId: 56 }
 };
-function tonAddressKey(value) {\n  const s=String(value||"").trim();\n  const raw=s.match(/^(-?\\d+):([a-f0-9]{64})$/i);\n  if(raw)return raw[1]+":"+raw[2].toLowerCase();\n  try {\n    const b64=s.replace(/-/g,"+").replace(/_/g,"/");\n    const bytes=Uint8Array.from(atob(b64+"=".repeat((4-b64.length%4)%4)),c=>c.charCodeAt(0));\n    if(bytes.length!==36)return "";\n    const wc=bytes[1]>127?bytes[1]-256:bytes[1];\n    return wc+":"+Array.from(bytes.slice(2,34)).map(x=>x.toString(16).padStart(2,"0")).join("");\n  } catch { return ""; }\n}\nfunction decimalAmount(units, decimals) {
+function tonAddressKey(value) {
+  const s=String(value||"").trim();
+  const raw=s.match(/^(-?\d+):([a-f0-9]{64})$/i);
+  if(raw)return raw[1]+":"+raw[2].toLowerCase();
+  try {
+    const b64=s.replace(/-/g,"+").replace(/_/g,"/");
+    const bytes=Uint8Array.from(atob(b64+"=".repeat((4-b64.length%4)%4)),c=>c.charCodeAt(0));
+    if(bytes.length!==36)return "";
+    const wc=bytes[1]>127?bytes[1]-256:bytes[1];
+    return wc+":"+Array.from(bytes.slice(2,34)).map(x=>x.toString(16).padStart(2,"0")).join("");
+  } catch { return ""; }
+}
+function decimalAmount(units, decimals) {
   const s=String(units).padStart(decimals+1,"0");
   return s.slice(0,-decimals)+"."+s.slice(-decimals);
 }
