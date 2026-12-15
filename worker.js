@@ -8,7 +8,7 @@ const APP_HTML = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"u
 const queues = new Map();
 
 const PAYMENT_NETWORKS = {
-  TON: { decimals: 6, recipient: "UQD1dMui2Stxyi4SNWCt2BJI6Wr2hDO4IrrSK5jwolNdi3Ya", contract: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", provider: "ton" },
+  TON: { decimals: 6, recipient: "UQD1dMui2Stxyi4SNWCt2BJI6Wr2hDO4IrrSK5jwolNdi5F1", contract: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", provider: "ton" },
   TRON: { decimals: 6, recipient: "TLYjREivPDJn68bPyzYc8o13SCSXboFtiU", contract: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", provider: "tron" },
   ETHEREUM: { decimals: 6, recipient: "0x86B6641796Fe031E0e1135b37a6BB271786b07Fe", contract: "0xdAC17F958D2ee523a2206206994597C13D831ec7", provider: "evm", chainId: 1 },
   BSC: { decimals: 18, recipient: "0x86B6641796Fe031E0e1135b37a6BB271786b07Fe", contract: "0x55d398326f99059fF775485246999027B3197955", provider: "evm", chainId: 56 }
@@ -129,7 +129,7 @@ async function scanPayments(env) {
   if(!pending.length)return;
   const transfers=await scanPaymentTransfers(env,pending);
   for(const tx of transfers) {
-    const row=pending.find(x=>x.network===tx.network && String(x.amount_units)===String(tx.units) && String(x.recipient).toLowerCase()===String(tx.to).toLowerCase() && tx.time>=Number(x.created_at)-60 && tx.time<=Number(x.expires_at)+300);
+    const row=pending.find(x=>x.network===tx.network && String(x.amount_units)===String(tx.units) && (x.network==="TON" ? tonAddressKey(x.recipient)===tonAddressKey(tx.to) : String(x.recipient).toLowerCase()===String(tx.to).toLowerCase()) && tx.time>=Number(x.created_at)-60 && tx.time<=Number(x.expires_at)+300);
     if(!row || !tx.hash)continue;
     const stamp=Math.floor(Date.now()/1000);
     const result=await env.PAYMENTS_DB.batch([
