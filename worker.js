@@ -4,6 +4,126 @@ const BB_HOST = "api.bots.business";
 const BB_PREFIX = "/v1/bots/3016820/new-webhook";
 const ADSGRAM_BLOCK_ID = "65741";
 const queues = new Map();
+
+const PAYMENT_NETWORKS = {
+  TON: { decimals: 6, recipient: "UQD1dMui2Stxyi4S NWCt2BJI6Wr2hDO4IrrSK5jwolNdi3Ya".replace(/ /g,""), contract: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", provider: "ton" },
+  TRON: { decimals: 6, recipient: "TLYjREivPDJn68bPyzYc8o13SCSXboFtiU", contract: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", provider: "tron" },
+  ETHEREUM: { decimals: 6, recipient: "0x86B6641796Fe031E0e1135b37a6BB271786b07Fe", contract: "0xdAC17F958D2ee523a2206206994597C13D831ec7", provider: "evm", chainId: 1 },
+  BSC: { decimals: 18, recipient: "0x86B6641796Fe031E0e1135b37a6BB271786b07Fe", contract: "0x55d398326f99059fF775485246999027B3197955", provider: "evm", chainId: 56 }
+};
+function decimalAmount(units, decimals) {
+  const s=String(units).padStart(decimals+1,"0");
+  return s.slice(0,-decimals)+"."+s.slice(-decimals);
+}
+function amountUnits(network, seq) {
+  const d=PAYMENT_NETWORKS[network].decimals;
+  const base=BigInt("3")*10n**BigInt(d-2); // 0.03
+  const step=network==="BSC"?10n**12n:1n;
+  return (base+BigInt(seq)*step).toString();
+}
+async function createInvoice(env, user, body) {
+  if (!env.PAYMENTS_DB) throw new Error("Payment database is not connected yet");
+  const network=String(body.network||"").toUpperCase();
+  const cfg=PAYMENT_NETWORKS[network];
+  if (!cfg) throw new Error("Choose one of the supported payment networks");
+  const bridgeUrl=safeBridge(body.bridgeUrl);
+  if (!bridgeUrl) throw new Error("Reconnect My Drop from its Telegram bot link");
+  const state=await bridge(bridgeUrl,user.id,{type:"get_state"});
+  if (!Number.isFinite(Number(state.balance))) throw new Error("Could not verify your My Drop account");
+  const now=Math.floor(Date.now()/1000);
+  const active=await env.PAYMENTS_DB.prepare("SELECT invoice_id,network,amount_display,recipient,expires_at FROM payment_invoices WHERE telegram_id=? AND status='pending' AND expires_at>? ORDER BY created_at DESC LIMIT 1").bind(user.id,now).first();
+  if (active) return {ok:true,invoice:active,existing:true};
+  const recent=await env.PAYMENTS_DB.prepare("SELECT amount_units FROM payment_invoices WHERE network=? ORDER BY created_at DESC LIMIT 3000").bind(network).all();
+  const used=new Set((recent.results||[]).map(x=>String(x.amount_units)));
+  let seq=1, units;
+  do { units=amountUnits(network,seq++); } while (used.has(units) && seq<10000);
+  if (seq>=10000) throw new Error("Could not allocate a unique invoice amount. Try again later.");
+  const id=crypto.randomUUID();
+  const amount=decimalAmount(units,cfg.decimals);
+  const expires=now+1800;
+  const url=network==="TON"
+    ? "https://app.tonkeeper.com/transfer/"+encodeURIComponent(cfg.recipient)+"?amount="+encodeURIComponent(units)+"&jetton="+encodeURIComponent(cfg.contract)
+    : "";
+  await env.PAYMENTS_DB.prepare("INSERT INTO payment_invoices (invoice_id,telegram_id,network,amount_units,amount_display,recipient,bridge_url,status,created_at,expires_at) VALUES (?,?,?,?,?,?,?,'pending',?,?)")
+    .bind(id,user.id,network,units,amount,cfg.recipient,bridgeUrl,now,expires).run();
+  return {ok:true,invoice:{invoice_id:id,network,amount_display:amount,recipient:cfg.recipient,token_contract:cfg.contract,decimals:cfg.decimals,expires_at:expires,bridge_url:url,chain_id:cfg.chainId||null},existing:false};
+}
+async function paymentStatus(env,user,id) {
+  if (!env.PAYMENTS_DB) throw new Error("Payment database is not connected");
+  const row=await env.PAYMENTS_DB.prepare("SELECT invoice_id,network,amount_display,recipient,status,tx_hash,created_at,expires_at,paid_at,credited_at FROM payment_invoices WHERE invoice_id=? AND telegram_id=?").bind(id,user.id).first();
+  if (!row) throw new Error("Invoice not found");
+  return row;
+}
+async function scanPaymentTransfers(env, invoices) {
+  const found=[];
+  const byNetwork=Object.groupBy ? Object.groupBy(invoices,x=>x.network) : invoices.reduce((a,x)=>(a[x.network]??=[]).push(x),{});
+  for (const [network, rows] of Object.entries(byNetwork)) {
+    const cfg=PAYMENT_NETWORKS[network]; if (!cfg) continue;
+    const oldest=Math.min(...rows.map(x=>Number(x.created_at)))-60;
+    try {
+      if (network==="TON") {
+        const u=new URL("https://toncenter.com/api/v3/jetton/transfers");
+        u.searchParams.set("owner_address",cfg.recipient);u.searchParams.set("direction","in");
+        u.searchParams.set("jetton_master",cfg.contract);u.searchParams.set("limit","100");u.searchParams.set("sort","desc");u.searchParams.set("start_utime",String(oldest));
+        const r=await fetch(u,{headers:env.TONCENTER_API_KEY?{"X-API-Key":env.TONCENTER_API_KEY}:{},signal:AbortSignal.timeout(10000)});
+        const d=await r.json(); if(!r.ok) throw new Error("TON provider error");
+        for(const t of d.jetton_transfers||[]) if(!t.transaction_aborted && String(t.jetton_master||"").toLowerCase()===cfg.contract.toLowerCase()) found.push({network,hash:t.transaction_hash,units:String(t.amount),time:Number(t.transaction_now||0),to:cfg.recipient});
+      } else if (network==="TRON") {
+        const u=new URL("https://api.trongrid.io/v1/accounts/"+cfg.recipient+"/transactions/trc20");
+        u.searchParams.set("only_confirmed","true");u.searchParams.set("only_to","true");u.searchParams.set("contract_address",cfg.contract);u.searchParams.set("limit","200");u.searchParams.set("order_by","block_timestamp,desc");u.searchParams.set("min_timestamp",String(oldest*1000));
+        const r=await fetch(u,{headers:{"TRON-PRO-API-KEY":env.TRONGRID_API_KEY},signal:AbortSignal.timeout(10000)});
+        const d=await r.json();if(!r.ok)throw new Error("TRON provider error");
+        for(const t of d.data||[]) if(t.type==="Transfer" && String(t.token_info?.address||"").toLowerCase()===cfg.contract.toLowerCase() && t.to===cfg.recipient) found.push({network,hash:t.transaction_id,units:String(t.value),time:Math.floor(Number(t.block_timestamp)/1000),to:t.to});
+      } else {
+        const u=new URL("https://api.etherscan.io/v2/api");
+        for(const [k,v] of Object.entries({chainid:String(cfg.chainId),module:"account",action:"tokentx",contractaddress:cfg.contract,address:cfg.recipient,page:"1",offset:"200",sort:"desc",apikey:env.ETHERSCAN_API_KEY}))u.searchParams.set(k,v);
+        const [r,br]=await Promise.all([
+          fetch(u,{signal:AbortSignal.timeout(10000)}),
+          fetch("https://api.etherscan.io/v2/api?chainid="+cfg.chainId+"&module=proxy&action=eth_blockNumber&apikey="+encodeURIComponent(env.ETHERSCAN_API_KEY),{signal:AbortSignal.timeout(10000)})
+        ]);
+        const d=await r.json(), bd=await br.json();if(!r.ok||d.status!=="1"||!Array.isArray(d.result))throw new Error("EVM explorer error");
+        const latest=Number(BigInt(bd.result||"0x0"));
+        const minConf=network==="ETHEREUM"?12:15;
+        for(const t of d.result) {
+          const block=Number(t.blockNumber), conf=Number(t.confirmations||Math.max(0,latest-block+1));
+          if(String(t.contractAddress).toLowerCase()===cfg.contract.toLowerCase() && String(t.to).toLowerCase()===cfg.recipient.toLowerCase() && t.isError==="0" && conf>=minConf)
+            found.push({network,hash:t.hash,units:String(t.value),time:Number(t.timeStamp),to:t.to});
+        }
+      }
+    } catch(e) { console.error("Payment scan provider failed",network,e?.message||e); }
+  }
+  return found;
+}
+async function creditPaidInvoice(env,row) {
+  try {
+    await bridge(row.bridge_url,row.telegram_id,{type:"credit_ads_upgrade",invoice_id:row.invoice_id});
+    await env.PAYMENTS_DB.prepare("UPDATE payment_invoices SET credited_at=?,status='credited' WHERE invoice_id=? AND credited_at IS NULL")
+      .bind(Math.floor(Date.now()/1000),row.invoice_id).run();
+  } catch(e) { console.error("Payment credit retry needed",row.invoice_id,e?.message||e); }
+}
+async function scanPayments(env) {
+  if(!env.PAYMENTS_DB) return;
+  const now=Math.floor(Date.now()/1000);
+  const rows=(await env.PAYMENTS_DB.prepare("SELECT * FROM payment_invoices WHERE status IN ('pending','paid') AND created_at>? ORDER BY created_at LIMIT 500").bind(now-86400).all()).results||[];
+  const paidRows=rows.filter(x=>x.status==="paid"&&!x.credited_at);
+  for(const row of paidRows) await creditPaidInvoice(env,row);
+  const pending=rows.filter(x=>x.status==="pending");
+  if(!pending.length)return;
+  const transfers=await scanPaymentTransfers(env,pending);
+  for(const tx of transfers) {
+    const row=pending.find(x=>x.network===tx.network && String(x.amount_units)===String(tx.units) && String(x.recipient).toLowerCase()===String(tx.to).toLowerCase() && tx.time>=Number(x.created_at)-60 && tx.time<=Number(x.expires_at)+300);
+    if(!row || !tx.hash)continue;
+    const stamp=Math.floor(Date.now()/1000);
+    const result=await env.PAYMENTS_DB.batch([
+      env.PAYMENTS_DB.prepare("INSERT OR IGNORE INTO payment_transactions (network,tx_hash,invoice_id,amount_units,confirmed_at) VALUES (?,?,?,?,?)").bind(tx.network,tx.hash,row.invoice_id,tx.units,stamp),
+      env.PAYMENTS_DB.prepare("UPDATE payment_invoices SET status='paid',tx_hash=?,paid_at=? WHERE invoice_id=? AND status='pending' AND tx_hash IS NULL AND EXISTS (SELECT 1 FROM payment_transactions WHERE invoice_id=? AND tx_hash=?)").bind(tx.hash,stamp,row.invoice_id,row.invoice_id,tx.hash)
+    ]);
+    const updated=Number(result?.[1]?.meta?.changes||0);
+    if(updated>0) await creditPaidInvoice(env,{...row,status:"paid",tx_hash:tx.hash,paid_at:stamp});
+  }
+  await env.PAYMENTS_DB.prepare("UPDATE payment_invoices SET status='expired' WHERE status='pending' AND expires_at<?").bind(now-600).run();
+}
+
 let botUsernameCache = null;
 
 function json(data, status=200) {
@@ -110,6 +230,23 @@ async function handleApi(request, env, url) {
       return json({ok:true,accepted:true});
     } catch(e) { return json({ok:false,error:e.message||"Adsgram callback failed"},502); }
   }
+
+  if (method==="POST" && path==="/api/payments/create") {
+    try {
+      const b=await bodyJson(request), user=await verifyInitData(b.initData,env.TELEGRAM_BOT_TOKEN);
+      if(!user)return json({ok:false,error:"Invalid or expired Telegram initData"},401);
+      const invoice=await createInvoice(env,user,b);
+      return json(invoice);
+    } catch(e) { return json({ok:false,error:e.message||"Could not create payment invoice"},400); }
+  }
+  if (method==="POST" && path==="/api/payments/status") {
+    try {
+      const b=await bodyJson(request), user=await verifyInitData(b.initData,env.TELEGRAM_BOT_TOKEN);
+      if(!user)return json({ok:false,error:"Invalid or expired Telegram initData"},401);
+      const invoice=await paymentStatus(env,user,String(b.invoiceId||""));
+      return json({ok:true,invoice});
+    } catch(e) { return json({ok:false,error:e.message||"Could not read payment status"},404); }
+  }
   if (method==="POST" && path==="/api/auth") {
     try {
       const b=await bodyJson(request), user=await verifyInitData(b.initData,env.TELEGRAM_BOT_TOKEN);
@@ -187,6 +324,7 @@ async function handleApi(request, env, url) {
   return json({ok:false,error:"Not found"},404);
 }
 export default {
+  async scheduled(event, env, ctx) { ctx.waitUntil(scanPayments(env)); },
   async fetch(request, env) {
     const url=new URL(request.url);
     if (url.pathname.startsWith("/api/") || url.pathname==="/health") {
