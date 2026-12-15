@@ -29,14 +29,42 @@ async function withUserQueue(userId, task) {
   const previous = userQueues.get(userId) || Promise.resolve();
   let release;
   const current = new Promise(resolve => { release = resolve; });
-  userQueues.set(userId, previous.then(() => current));
-  await previous;
+  const tail = previous.catch(() => {}).then(() => current);
+  userQueues.set(userId, tail);
+  await previous.catch(() => {});
   try {
     return await task();
   } finally {
     release();
-    if (userQueues.get(userId) === current) userQueues.delete(userId);
+    if (userQueues.get(userId) === tail) userQueues.delete(userId);
   }
+}
+
+let botUsernameCache = null;
+async function getBotUsername() {
+  if (botUsernameCache) return botUsernameCache;
+  if (!BOT_TOKEN) return null;
+  const response = await fetch("https://api.telegram.org/bot" + BOT_TOKEN + "/getMe", { signal: AbortSignal.timeout(5000) });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data || data.ok !== true || !data.result?.username) return null;
+  botUsernameCache = data.result.username;
+  return botUsernameCache;
+}
+
+async function callUserBridge(bridgeUrl, telegramId, payload) {
+  const safeUrl = validateBridgeUrl(bridgeUrl);
+  if (!safeUrl) throw new Error("Open My Drop from the Telegram bot's personalized link to connect your account");
+  const response = await fetch(safeUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(8000)
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data || data.ok !== true || String(data.telegram_id || "") !== String(telegramId)) {
+    throw new Error(data?.error || "Bots.Business did not confirm this account action");
+  }
+  return data;
 }
 
 function sendJson(res, status, data) {
@@ -129,31 +157,50 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "POST" && url.pathname === "/api/balance") {
     try {
-      const raw = await readBody(req);
-      const body = JSON.parse(raw || "{}");
+      const body = JSON.parse(await readBody(req) || "{}");
       const user = verifyTelegramInitData(body.initData);
       if (!user) return sendJson(res, 401, { ok: false, error: "Invalid or expired Telegram initData" });
-
-      const bridgeUrl = validateBridgeUrl(body.bridgeUrl);
-      if (!bridgeUrl) {
-        return sendJson(res, 400, { ok: false, error: "Open My Drop using the button in the Telegram bot to connect your account" });
-      }
-
-      const bridgeResponse = await fetch(bridgeUrl, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: "get_state" }),
-        signal: AbortSignal.timeout(8000)
+      const state = await withUserQueue(user.id, () => callUserBridge(body.bridgeUrl, user.id, { type: "get_state" }));
+      if (!Number.isFinite(Number(state.balance))) return sendJson(res, 502, { ok: false, error: "Balance service returned an invalid balance" });
+      return sendJson(res, 200, {
+        ok: true, balance: Number(state.balance),
+        last_farm_at: Number(state.last_farm_at || 0),
+        last_daily_at: Number(state.last_daily_at || 0),
+        referrals: Number(state.referrals || 0),
+        referral_earned: Number(state.referral_earned || 0),
+        wallet_address: String(state.wallet_address || "")
       });
-      const bridgeData = await bridgeResponse.json().catch(() => null);
-      if (!bridgeResponse.ok || !bridgeData || bridgeData.ok !== true ||
-          String(bridgeData.telegram_id || "") !== user.id ||
-          !Number.isFinite(Number(bridgeData.balance))) {
-        return sendJson(res, 502, { ok: false, error: "Balance service did not return a valid account balance" });
-      }
-      return sendJson(res, 200, { ok: true, balance: Number(bridgeData.balance) });
+    } catch (error) {
+      return sendJson(res, 502, { ok: false, error: error.message || "Could not reach the secure balance service" });
+    }
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/action") {
+    try {
+      const body = JSON.parse(await readBody(req) || "{}");
+      const user = verifyTelegramInitData(body.initData);
+      if (!user) return sendJson(res, 401, { ok: false, error: "Invalid or expired Telegram initData" });
+      const allowed = new Set(["claim_farm", "claim_daily", "save_wallet"]);
+      if (!allowed.has(body.action)) return sendJson(res, 400, { ok: false, error: "Unsupported account action" });
+      const payload = { type: body.action };
+      if (body.action === "save_wallet") payload.wallet_address = String(body.walletAddress || "");
+      const result = await withUserQueue(user.id, () => callUserBridge(body.bridgeUrl, user.id, payload));
+      return sendJson(res, 200, {
+        ok: true, success: result.success !== false,
+        code: result.code || null, retry_after: Number(result.retry_after || 0),
+        reward: Number(result.reward || 0), balance: Number(result.balance || 0),
+        wallet_address: String(result.wallet_address || "")
+      });
+    } catch (error) {
+      return sendJson(res, 502, { ok: false, error: error.message || "Account action failed" });
+    }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/config") {
+    try {
+      return sendJson(res, 200, { ok: true, botUsername: await getBotUsername() });
     } catch {
-      return sendJson(res, 502, { ok: false, error: "Could not reach the secure balance service" });
+      return sendJson(res, 200, { ok: true, botUsername: null });
     }
   }
 
