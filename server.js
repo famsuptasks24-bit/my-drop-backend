@@ -170,6 +170,8 @@ const server = http.createServer(async (req, res) => {
         last_daily_at: Number(state.last_daily_at || 0),
         referrals: Number(state.referrals || 0),
         referral_earned: Number(state.referral_earned || 0),
+        new_referrals: Number(state.new_referrals || 0),
+        new_referral_reward: Number(state.new_referral_reward || 0),
         wallet_address: String(state.wallet_address || "")
       });
     } catch (error) {
