@@ -96,6 +96,41 @@ const server = http.createServer(async (req, res) => {
     return sendApp(res);
   }
 
+  if (req.method === "POST" && url.pathname === "/api/balance") {
+    try {
+      const raw = await readBody(req);
+      const body = JSON.parse(raw || "{}");
+      const user = verifyTelegramInitData(body.initData);
+      if (!user) return sendJson(res, 401, { ok: false, error: "Invalid or expired Telegram initData" });
+
+      const bridgeUrl = process.env.BB_BRIDGE_URL || "";
+      const bridgeSecret = process.env.BB_BRIDGE_SECRET || "";
+      if (!bridgeUrl || !bridgeSecret) {
+        return sendJson(res, 503, { ok: false, error: "Secure balance bridge is not configured yet" });
+      }
+
+      const bridgeResponse = await fetch(bridgeUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          type: "get_balance",
+          telegram_id: user.id,
+          bridge_secret: bridgeSecret
+        }),
+        signal: AbortSignal.timeout(8000)
+      });
+      const bridgeData = await bridgeResponse.json().catch(() => null);
+      if (!bridgeResponse.ok || !bridgeData || bridgeData.ok !== true ||
+          String(bridgeData.telegram_id || "") !== user.id ||
+          !Number.isFinite(Number(bridgeData.balance))) {
+        return sendJson(res, 502, { ok: false, error: "Balance service did not return a valid account balance" });
+      }
+      return sendJson(res, 200, { ok: true, balance: Number(bridgeData.balance) });
+    } catch {
+      return sendJson(res, 502, { ok: false, error: "Could not reach the secure balance service" });
+    }
+  }
+
   if (req.method === "POST" && url.pathname === "/api/auth") {
     try {
       const raw = await readBody(req);
