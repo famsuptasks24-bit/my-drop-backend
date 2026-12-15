@@ -6,6 +6,7 @@ const path = require("node:path");
 const PORT = Number(process.env.PORT || 3000);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
 const INDEX_FILE = path.join(__dirname, "public", "index.html");
+const LOGO_FILE = path.join(__dirname, "Glowing Blue Water Droplet.png");
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -26,6 +27,18 @@ function sendApp(res) {
       "cache-control": "no-cache"
     });
     res.end(html);
+  });
+}
+
+function sendLogo(res) {
+  fs.readFile(LOGO_FILE, (error, image) => {
+    if (error) return sendJson(res, 404, { ok: false, error: "Logo not found" });
+    res.writeHead(200, {
+      "content-type": "image/png",
+      "content-length": image.length,
+      "cache-control": "public, max-age=86400"
+    });
+    res.end(image);
   });
 }
 
@@ -73,6 +86,10 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "GET" && url.pathname === "/health") {
     return sendJson(res, 200, { ok: true, service: "my-drop-backend" });
+  }
+
+  if (req.method === "GET" && url.pathname === "/Glowing%20Blue%20Water%20Droplet.png") {
+    return sendLogo(res);
   }
 
   if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
