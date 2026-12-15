@@ -53,10 +53,10 @@
 <div class="stats"><div class="stat"><span class="icon">⚡</span><strong id="farmStat">+100</strong><span>Per farming cycle</span></div><div class="stat"><span class="icon">🎁</span><strong>+50</strong><span>Daily check-in</span></div><div class="stat"><span class="icon">👥</span><strong id="refStat">0</strong><span>Friends invited</span></div><div class="stat"><span class="icon">📺</span><strong>+50</strong><span>Per verified ad</span></div></div>
 <div class="section-head"><h2>Drop farming</h2><span class="hint">Every 4 hours</span></div>
 <div class="farm"><div class="farm-top"><div class="farm-title">💧 Farming session</div><span class="pill">4H CYCLE</span></div><div class="farm-amount">+100 DROP</div><div class="sub">Claim +100 DROP once every four hours.</div><div class="progress"><i></i></div><div class="row-between"><span id="farmTimer">Ready to claim</span><span>4 hours</span></div><button class="primary full" id="farmButton" onclick="claimReward('claim_farm')">Claim +100 DROP</button></div>
-<div class="section-head"><h2>Quick actions</h2></div><div class="grid2"><div class="tile"><span class="big">🎁</span><b>Daily reward</b><small>Claim your +50 daily bonus.</small><button class="secondary" id="dailyButton" onclick="claimReward('claim_daily')">Claim +50</button></div><div class="tile"><span class="big">📺</span><b>Rewarded ads</b><small id="adsStatus">Earn +50 for each verified ad · up to 10 per 4 hours.</small><button class="secondary" id="watchAdButton" onclick="watchAdsgram()">Watch ad · +50 DROP</button></div></div>
+<div class="section-head"><h2>Quick actions</h2></div><div class="grid2"><div class="tile"><span class="big">🎁</span><b>Daily reward</b><small>Claim your +50 daily bonus.</small><button class="secondary" id="dailyButton" onclick="claimReward('claim_daily')">Claim +50</button></div><div class="tile"><span class="big">📺</span><b>Rewarded ads</b><small id="adsStatus">Earn +50 for each verified ad · up to 5 per 4 hours.</small><button class="secondary" id="watchAdButton" onclick="watchAdsgram()">Watch ad · +50 DROP</button></div></div>
 <div class="wallet" style="margin-top:14px">
 <div style="font-size:24px">📺</div><b>Increase your ads limit</b>
-<p>Need more rewarded-ad opportunities? Upgrade your limit by <strong>+5 ads per 4-hour cycle</strong> for <strong>0.03 USDT</strong>.</p>
+<p>Need more rewarded-ad opportunities? Upgrade your limit by <strong>+10 ads per 4-hour cycle</strong> for <strong>0.03 USDT</strong>.</p>
 <button class="secondary full" disabled>Payment setup coming soon</button>
 <p class="muted">Payments are not active yet. Do not send USDT to any address for this upgrade until an official in-app payment flow is available.</p>
 </div>
@@ -146,8 +146,8 @@ async function refreshBalance(){
    if(!currentInitData)throw new Error('Open My Drop inside Telegram to load your account.');
    const data=await postJson('/api/balance',{initData:currentInitData,bridgeUrl});
    accountState=data;miningBaseBalance=Number(data.balance||0);miningSyncedAt=Date.now()/1000;lastBalanceSyncAt=Date.now();
-   const adCount=Math.min(10,Number(data.ads_count||0));
-   document.getElementById('adsStatus').textContent=(10-adCount)+' ads remaining in this 4-hour cycle · +50 DROP each';
+   const adCount=Math.min(5,Number(data.ads_count||0));
+   document.getElementById('adsStatus').textContent=(5-adCount)+' ads remaining in this 4-hour cycle · +50 DROP each';
    status.textContent=data.mining_active?'Mining active · +10 DROP every 5 minutes':'Mining paused · tap START to earn';
    setMiningVisual(data.mining_active===true);renderMiningBalance();
    document.getElementById('refStat').textContent=Number(data.referrals||0);
@@ -179,7 +179,7 @@ async function watchAdsgram(){
  if(!currentInitData){notify('Open My Drop inside Telegram to watch rewarded ads.');return}
  if(!window.Adsgram){notify('Adsgram could not load. Please try again later.');return}
  const before=Number(accountState&&accountState.ads_count||0);
- if(before>=10){notify('You have reached your 10-ad limit for this 4-hour cycle.');return}
+ if(before>=5){notify('You have reached your 5-ad limit for this 4-hour cycle.');return}
  btn.disabled=true;btn.textContent='Loading ad…';
  try{
   if(!adsgramController)adsgramController=window.Adsgram.init({blockId:'65741'});
