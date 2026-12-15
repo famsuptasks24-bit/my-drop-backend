@@ -5,6 +5,8 @@ const path = require("node:path");
 
 const PORT = Number(process.env.PORT || 3000);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
+const ADMIN_TELEGRAM_ID = String(process.env.ADMIN_TELEGRAM_ID || "");
+const DROP_CHANNEL_USERNAME = String(process.env.DROP_CHANNEL_USERNAME || "@mydropfarm").replace(/^https?:\/\/(www\.)?t\.me\//, "@").replace(/^@?/, "@");
 const BB_HOST = "api.bots.business";
 const BB_PATH_PREFIX = "/v1/bots/3016820/new-webhook";
 const userQueues = new Map();
@@ -180,8 +182,25 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse(await readBody(req) || "{}");
       const user = verifyTelegramInitData(body.initData);
       if (!user) return sendJson(res, 401, { ok: false, error: "Invalid or expired Telegram initData" });
-      const allowed = new Set(["claim_farm", "claim_daily", "save_wallet"]);
+      const allowed = new Set(["claim_farm", "claim_daily", "claim_channel", "save_wallet"]);
       if (!allowed.has(body.action)) return sendJson(res, 400, { ok: false, error: "Unsupported account action" });
+      if (body.action === "claim_channel") {
+        const memberResponse = await fetch("https://api.telegram.org/bot" + BOT_TOKEN + "/getChatMember", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ chat_id: DROP_CHANNEL_USERNAME, user_id: Number(user.id) }),
+          signal: AbortSignal.timeout(6000)
+        });
+        const memberData = await memberResponse.json().catch(() => null);
+        const member = memberData?.result;
+        const isMember = memberData?.ok === true &&
+          (member?.status === "creator" || member?.status === "administrator" ||
+           member?.status === "member" || (member?.status === "restricted" && member?.is_member === true));
+        if (!isMember) return sendJson(res, 403, {
+          ok: false,
+          error: "Join " + DROP_CHANNEL_USERNAME + " first, then tap Verify membership."
+        });
+      }
       const payload = { type: body.action };
       if (body.action === "save_wallet") payload.wallet_address = String(body.walletAddress || "");
       const result = await withUserQueue(user.id, () => callUserBridge(body.bridgeUrl, user.id, payload));
@@ -193,6 +212,37 @@ const server = http.createServer(async (req, res) => {
       });
     } catch (error) {
       return sendJson(res, 502, { ok: false, error: error.message || "Account action failed" });
+    }
+  }
+
+
+  if (req.method === "POST" && url.pathname === "/api/admin/channel-check") {
+    try {
+      const body = JSON.parse(await readBody(req) || "{}");
+      const user = verifyTelegramInitData(body.initData);
+      if (!user) return sendJson(res, 401, { ok: false, error: "Invalid Telegram session" });
+      if (!ADMIN_TELEGRAM_ID || user.id !== ADMIN_TELEGRAM_ID) {
+        return sendJson(res, 403, { ok: false, error: "Admin access only" });
+      }
+      const meResponse = await fetch("https://api.telegram.org/bot" + BOT_TOKEN + "/getMe", { signal: AbortSignal.timeout(5000) });
+      const meData = await meResponse.json().catch(() => null);
+      if (!meData?.ok || !meData.result?.id) return sendJson(res, 502, { ok: false, error: "Could not identify the bot" });
+      const chatResponse = await fetch("https://api.telegram.org/bot" + BOT_TOKEN + "/getChatMember", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: DROP_CHANNEL_USERNAME, user_id: meData.result.id }),
+        signal: AbortSignal.timeout(6000)
+      });
+      const chatData = await chatResponse.json().catch(() => null);
+      const status = chatData?.result?.status || "unknown";
+      const isAdmin = chatData?.ok === true && (status === "administrator" || status === "creator");
+      return sendJson(res, 200, {
+        ok: true, channel: DROP_CHANNEL_USERNAME, botUsername: meData.result.username || "",
+        botIsAdmin: isAdmin, status,
+        message: isAdmin ? "Bot is an administrator. Membership verification is ready." :
+          "Add the bot as a channel administrator and try again."
+      });
+    } catch (error) {
+      return sendJson(res, 502, { ok: false, error: error.message || "Channel check failed" });
     }
   }
 
