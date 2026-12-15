@@ -32,8 +32,11 @@ async function createInvoice(env, user, body) {
   if (!Number.isFinite(Number(state.balance))) throw new Error("Could not verify your My Drop account");
   const now=Math.floor(Date.now()/1000);
   const active=await env.PAYMENTS_DB.prepare("SELECT invoice_id,network,amount_display,recipient,expires_at FROM payment_invoices WHERE telegram_id=? AND status='pending' AND expires_at>? ORDER BY created_at DESC LIMIT 1").bind(user.id,now).first();
-  if (active) return {ok:true,invoice:active,existing:true};
-  const recent=await env.PAYMENTS_DB.prepare("SELECT amount_units FROM payment_invoices WHERE network=? ORDER BY created_at DESC LIMIT 3000").bind(network).all();
+  if (active) {
+    const cfgActive=PAYMENT_NETWORKS[active.network];
+    return {ok:true,invoice:{...active,token_contract:cfgActive.contract,decimals:cfgActive.decimals,chain_id:cfgActive.chainId||null},existing:true};
+  }
+  const recent=await env.PAYMENTS_DB.prepare("SELECT amount_units FROM payment_invoices WHERE network=?").bind(network).all();
   const used=new Set((recent.results||[]).map(x=>String(x.amount_units)));
   let seq=1, units;
   do { units=amountUnits(network,seq++); } while (used.has(units) && seq<10000);
@@ -67,7 +70,7 @@ async function scanPaymentTransfers(env, invoices) {
         u.searchParams.set("jetton_master",cfg.contract);u.searchParams.set("limit","100");u.searchParams.set("sort","desc");u.searchParams.set("start_utime",String(oldest));
         const r=await fetch(u,{headers:env.TONCENTER_API_KEY?{"X-API-Key":env.TONCENTER_API_KEY}:{},signal:AbortSignal.timeout(10000)});
         const d=await r.json(); if(!r.ok) throw new Error("TON provider error");
-        for(const t of d.jetton_transfers||[]) if(!t.transaction_aborted && String(t.jetton_master||"").toLowerCase()===cfg.contract.toLowerCase() && tonAddressKey(t.destination)===tonAddressKey(cfg.recipient)) found.push({network,hash:t.transaction_hash,units:String(t.amount),time:Number(t.transaction_now||0),to:t.destination});
+        for(const t of d.jetton_transfers||[]) if(!t.transaction_aborted && tonAddressKey(t.jetton_master)===tonAddressKey(cfg.contract) && tonAddressKey(t.destination)===tonAddressKey(cfg.recipient)) found.push({network,hash:t.transaction_hash,units:String(t.amount),time:Number(t.transaction_now||0),to:t.destination});
       } else if (network==="TRON") {
         const u=new URL("https://api.trongrid.io/v1/accounts/"+cfg.recipient+"/transactions/trc20");
         u.searchParams.set("only_confirmed","true");u.searchParams.set("only_to","true");u.searchParams.set("contract_address",cfg.contract);u.searchParams.set("limit","200");u.searchParams.set("order_by","block_timestamp,desc");u.searchParams.set("min_timestamp",String(oldest*1000));
@@ -81,10 +84,11 @@ async function scanPaymentTransfers(env, invoices) {
           fetch(u,{signal:AbortSignal.timeout(10000)}),
           fetch("https://api.etherscan.io/v2/api?chainid="+cfg.chainId+"&module=proxy&action=eth_blockNumber&apikey="+encodeURIComponent(env.ETHERSCAN_API_KEY),{signal:AbortSignal.timeout(10000)})
         ]);
-        const d=await r.json(), bd=await br.json();if(!r.ok || (d.status!=="1" && !(d.status==="0" && /no transactions found/i.test(String(d.message||"")))) || !Array.isArray(d.result||[]))throw new Error("EVM explorer error");
+        const d=await r.json(), bd=await br.json();const noEvmTransactions=d.status==="0" && /no transactions found/i.test(String(d.message||""));
+        if(!r.ok || (d.status!=="1" && !noEvmTransactions) || (d.status==="1" && !Array.isArray(d.result)))throw new Error("EVM explorer error");
         const latest=Number(BigInt(bd.result||"0x0"));
         const minConf=network==="ETHEREUM"?12:15;
-        for(const t of (d.result||[])) {
+        for(const t of (Array.isArray(d.result)?d.result:[])) {
           const block=Number(t.blockNumber), conf=Number(t.confirmations||Math.max(0,latest-block+1));
           if(String(t.contractAddress).toLowerCase()===cfg.contract.toLowerCase() && String(t.to).toLowerCase()===cfg.recipient.toLowerCase() && conf>=minConf)
             found.push({network,hash:t.hash,units:String(t.value),time:Number(t.timeStamp),to:t.to});
