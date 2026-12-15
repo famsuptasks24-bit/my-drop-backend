@@ -5,6 +5,7 @@
 <meta name="theme-color" content="#080f24"><meta name="description" content="My Drop — mine, earn and grow your DROP balance.">
 <title>My Drop — Mine & Earn</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://sad.adsgram.ai/js/sad.min.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -40,7 +41,7 @@
 <div class="stats"><div class="stat"><span class="icon">⚡</span><strong id="farmStat">+100</strong><span>Per farming cycle</span></div><div class="stat"><span class="icon">🎁</span><strong>+50</strong><span>Daily check-in</span></div><div class="stat"><span class="icon">👥</span><strong id="refStat">0</strong><span>Friends invited</span></div><div class="stat"><span class="icon">📺</span><strong>+50</strong><span>Per verified ad</span></div></div>
 <div class="section-head"><h2>Drop farming</h2><span class="hint">Every 4 hours</span></div>
 <div class="farm"><div class="farm-top"><div class="farm-title">💧 Farming session</div><span class="pill">4H CYCLE</span></div><div class="farm-amount">+100 DROP</div><div class="sub">Claim +100 DROP once every four hours.</div><div class="progress"><i></i></div><div class="row-between"><span id="farmTimer">Ready to claim</span><span>4 hours</span></div><button class="primary full" id="farmButton" onclick="claimReward('claim_farm')">Claim +100 DROP</button></div>
-<div class="section-head"><h2>Quick actions</h2></div><div class="grid2"><div class="tile"><span class="big">🎁</span><b>Daily reward</b><small>Claim your +50 daily bonus.</small><button class="secondary" id="dailyButton" onclick="claimReward('claim_daily')">Claim +50</button></div><div class="tile"><span class="big">📺</span><b>Rewarded ads</b><small>Earn +50 for each verified ad.</small><button class="secondary" onclick="notify('Rewarded ads will open when the ad provider is connected.')">Watch ad</button></div></div>
+<div class="section-head"><h2>Quick actions</h2></div><div class="grid2"><div class="tile"><span class="big">🎁</span><b>Daily reward</b><small>Claim your +50 daily bonus.</small><button class="secondary" id="dailyButton" onclick="claimReward('claim_daily')">Claim +50</button></div><div class="tile"><span class="big">📺</span><b>Rewarded ads</b><small id="adsStatus">Earn +50 for each verified ad · up to 10 per 4 hours.</small><button class="secondary" id="watchAdButton" onclick="watchAdsgram()">Watch ad · +50 DROP</button></div></div>
 <div class="notice">Your DROP mining balance is intended to be recorded for future token distribution. Token distribution is not live yet. Keep your account details safe.</div>
 </section>
 <section class="page" id="quests"><div class="section-head"><h2>Quests & rewards</h2><span class="hint">EARN MORE DROP</span></div>
@@ -76,7 +77,7 @@
 </main>
 <nav class="nav"><button class="active" data-page="home"><span>⌂</span>Home</button><button data-page="quests"><span>✦</span>Quests</button><button data-page="tasks"><span>☷</span>Tasks</button><button data-page="squad"><span>♧</span>Squad</button><button data-page="wallet"><span>◈</span>Wallet</button></nav>
 <script>
-const tg=window.Telegram&&window.Telegram.WebApp;let authedUser=null;let currentInitData="";const bridgeUrl=new URLSearchParams(location.search).get("bridge")||"";let accountState=null;
+const tg=window.Telegram&&window.Telegram.WebApp;let authedUser=null;let currentInitData="";const bridgeUrl=new URLSearchParams(location.search).get("bridge")||"";let accountState=null;let adsgramController=null;
 function notifyReferral(count,reward){
  const n=Math.max(1,Number(count)||1),amount=Math.max(0,Number(reward)||n*250);
  const el=document.createElement('div');el.className='referral-toast';el.setAttribute('role','status');
@@ -90,8 +91,30 @@ document.querySelectorAll('.nav button').forEach(btn=>btn.addEventListener('clic
 async function postJson(path,payload){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Request failed');return d}
 function formatTime(s){const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return [h,m,sec].map(x=>String(x).padStart(2,'0')).join(':')}
 function updateCooldowns(){if(!accountState)return;const now=Math.floor(Date.now()/1000),farmLeft=Math.max(0,14400-(now-(accountState.last_farm_at||0))),dailyLeft=Math.max(0,86400-(now-(accountState.last_daily_at||0)));const fb=document.getElementById('farmButton'),db=document.getElementById('dailyButton'),qdb=document.getElementById('dailyQuestButton');fb.disabled=farmLeft>0;fb.textContent=farmLeft?('Available in '+formatTime(farmLeft)):'Claim +100 DROP';document.getElementById('farmTimer').textContent=farmLeft?'Next claim in '+formatTime(farmLeft):'Ready to claim';db.disabled=dailyLeft>0;db.textContent=dailyLeft?('Claimed · '+formatTime(dailyLeft)):'Claim +50';if(qdb){qdb.disabled=dailyLeft>0;qdb.textContent=dailyLeft?('Claimed · '+formatTime(dailyLeft)):'Claim +50';document.getElementById('dailyQuestStatus').textContent=dailyLeft?'You claimed today · Next check-in in '+formatTime(dailyLeft):'Available now · Claim your +50 DROP daily reward';document.getElementById('dailyQuestProgress').textContent=dailyLeft?'Claimed':'Ready';document.getElementById('dailyQuestBar').style.width=dailyLeft?Math.round((1-dailyLeft/86400)*100)+'%':'0%';}}
-async function refreshBalance(){const status=document.getElementById('balanceStatus');try{const data=await postJson('/api/balance',{initData:currentInitData,bridgeUrl});accountState=data;document.getElementById('balance').innerHTML=Number(data.balance).toLocaleString()+' <small>DROP</small>';status.textContent='Live balance synced from Bots.Business';document.getElementById('refStat').textContent=Number(data.referrals||0);document.getElementById('refCount').textContent=Number(data.referrals||0);document.getElementById('refEarned').textContent=Number(data.referral_earned||0).toLocaleString()+' DROP';if(Number(data.new_referrals||0)>0)notifyReferral(data.new_referrals,data.new_referral_reward);if(data.wallet_address)document.getElementById('walletAddress').value=data.wallet_address;updateCooldowns()}catch(e){document.getElementById('balance').innerHTML='— <small>DROP</small>';status.textContent=e.message+' — your saved balance has not been reset.'}}
+async function refreshBalance(){const status=document.getElementById('balanceStatus');try{const data=await postJson('/api/balance',{initData:currentInitData,bridgeUrl});accountState=data;const adCount=Math.min(10,Number(data.ads_count||0));document.getElementById('adsStatus').textContent=(10-adCount)+' ads remaining in this 4-hour cycle · +50 DROP each';document.getElementById('balance').innerHTML=Number(data.balance).toLocaleString()+' <small>DROP</small>';status.textContent='Live balance synced from Bots.Business';document.getElementById('refStat').textContent=Number(data.referrals||0);document.getElementById('refCount').textContent=Number(data.referrals||0);document.getElementById('refEarned').textContent=Number(data.referral_earned||0).toLocaleString()+' DROP';if(Number(data.new_referrals||0)>0)notifyReferral(data.new_referrals,data.new_referral_reward);if(data.wallet_address)document.getElementById('walletAddress').value=data.wallet_address;updateCooldowns()}catch(e){document.getElementById('balance').innerHTML='— <small>DROP</small>';status.textContent=e.message+' — your saved balance has not been reset.'}}
 async function claimReward(action){const btn=action==='claim_farm'?document.getElementById('farmButton'):document.getElementById('dailyButton');btn.disabled=true;try{const d=await postJson('/api/action',{initData:currentInitData,bridgeUrl,action});if(!d.success)notify('Not ready yet. Try again in '+formatTime(d.retry_after||0));else notify('Success! +'+d.reward+' DROP added to your balance.');await refreshBalance()}catch(e){notify(e.message);btn.disabled=false}}
+async function watchAdsgram(){
+ const btn=document.getElementById('watchAdButton');
+ if(!currentInitData){notify('Open My Drop inside Telegram to watch rewarded ads.');return}
+ if(!window.Adsgram){notify('Adsgram could not load. Please try again later.');return}
+ const before=Number(accountState&&accountState.ads_count||0);
+ if(before>=10){notify('You have reached your 10-ad limit for this 4-hour cycle.');return}
+ btn.disabled=true;btn.textContent='Loading ad…';
+ try{
+  if(!adsgramController)adsgramController=window.Adsgram.init({blockId:'65656'});
+  await adsgramController.show();
+  notify('Ad completed. Waiting for Adsgram reward confirmation…');
+  await new Promise(resolve=>setTimeout(resolve,2500));
+  await refreshBalance();
+  const after=Number(accountState&&accountState.ads_count||0);
+  if(after>before)notify('Success! +50 DROP added to your balance.');
+  else notify('Ad completed. The server confirmation has not arrived yet; check your balance shortly.');
+ }catch(e){
+  notify('The ad was skipped or unavailable. No DROP reward was added.');
+ }finally{
+  btn.disabled=false;btn.textContent='Watch ad · +50 DROP';
+ }
+}
 async function claimChannelQuest(){
  const btn=document.getElementById('channelQuestButton');btn.disabled=true;
  try{
