@@ -181,7 +181,7 @@ async function watchAdsgram(){
  if(before>=10){notify('You have reached your 10-ad limit for this 4-hour cycle.');return}
  btn.disabled=true;btn.textContent='Loading ad…';
  try{
-  if(!adsgramController)adsgramController=window.Adsgram.init({blockId:'65656'});
+  if(!adsgramController)adsgramController=window.Adsgram.init({blockId:'65741'});
   await adsgramController.show();
   notify('Ad completed. Waiting for Adsgram reward confirmation…');
   await new Promise(resolve=>setTimeout(resolve,2500));
