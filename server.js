@@ -9,6 +9,9 @@ const ADMIN_TELEGRAM_ID = String(process.env.ADMIN_TELEGRAM_ID || "");
 const DROP_CHANNEL_USERNAME = String(process.env.DROP_CHANNEL_USERNAME || "@mydropfarm").replace(/^https?:\/\/(www\.)?t\.me\//, "@").replace(/^@?/, "@");
 const BB_HOST = "api.bots.business";
 const BB_PATH_PREFIX = "/v1/bots/3016820/new-webhook";
+const ADSGRAM_BLOCK_ID = "65656";
+const ADSGRAM_REWARD_SECRET = process.env.ADSGRAM_REWARD_SECRET || "";
+const BB_ADSGRAM_BRIDGE_URL = process.env.BB_ADSGRAM_BRIDGE_URL || "";
 const userQueues = new Map();
 const INDEX_FILE = path.join(__dirname, "public", "index.html");
 const LOGO_FILE = path.join(__dirname, "Glowing Blue Water Droplet.png");
@@ -145,6 +148,40 @@ function verifyTelegramInitData(initData) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
 
+  if (req.method === "GET" && url.pathname === "/api/adsgram/reward") {
+    try {
+      if (!ADSGRAM_REWARD_SECRET || !BB_ADSGRAM_BRIDGE_URL) {
+        return sendJson(res, 503, { ok: false, error: "Adsgram reward callback is not configured" });
+      }
+      const suppliedKey = String(url.searchParams.get("key") || "");
+      const expectedKey = Buffer.from(ADSGRAM_REWARD_SECRET);
+      const actualKey = Buffer.from(suppliedKey);
+      if (actualKey.length !== expectedKey.length || !crypto.timingSafeEqual(actualKey, expectedKey)) {
+        return sendJson(res, 403, { ok: false, error: "Invalid callback key" });
+      }
+      const telegramId = String(url.searchParams.get("userid") || url.searchParams.get("userId") || url.searchParams.get("telegramId") || "");
+      const blockId = String(url.searchParams.get("blockid") || url.searchParams.get("blockId") || ADSGRAM_BLOCK_ID);
+      if (!/^\d{5,20}$/.test(telegramId) || blockId !== ADSGRAM_BLOCK_ID) {
+        return sendJson(res, 400, { ok: false, error: "Invalid Adsgram callback parameters" });
+      }
+      const bridgeUrl = validateBridgeUrl(BB_ADSGRAM_BRIDGE_URL);
+      if (!bridgeUrl) return sendJson(res, 503, { ok: false, error: "Adsgram bridge URL is not configured correctly" });
+      const response = await fetch(bridgeUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ telegram_id: telegramId, block_id: ADSGRAM_BLOCK_ID }),
+        signal: AbortSignal.timeout(8000)
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result || result.ok !== true) {
+        return sendJson(res, 502, { ok: false, error: result?.error || "Bots.Business did not accept the Adsgram callback" });
+      }
+      return sendJson(res, 200, { ok: true, accepted: true });
+    } catch (error) {
+      return sendJson(res, 502, { ok: false, error: error.message || "Adsgram callback failed" });
+    }
+  }
+
   if (req.method === "GET" && url.pathname === "/health") {
     return sendJson(res, 200, { ok: true, service: "my-drop-backend" });
   }
@@ -172,6 +209,8 @@ const server = http.createServer(async (req, res) => {
         referral_earned: Number(state.referral_earned || 0),
         new_referrals: Number(state.new_referrals || 0),
         new_referral_reward: Number(state.new_referral_reward || 0),
+        ads_count: Number(state.ads_count || 0),
+        ads_cycle_started: Number(state.ads_cycle_started || 0),
         wallet_address: String(state.wallet_address || "")
       });
     } catch (error) {
