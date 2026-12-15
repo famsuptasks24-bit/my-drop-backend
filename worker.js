@@ -11,7 +11,7 @@ const PAYMENT_NETWORKS = {
   ETHEREUM: { decimals: 6, recipient: "0x86B6641796Fe031E0e1135b37a6BB271786b07Fe", contract: "0xdAC17F958D2ee523a2206206994597C13D831ec7", provider: "evm", chainId: 1 },
   BSC: { decimals: 18, recipient: "0x86B6641796Fe031E0e1135b37a6BB271786b07Fe", contract: "0x55d398326f99059fF775485246999027B3197955", provider: "evm", chainId: 56 }
 };
-function decimalAmount(units, decimals) {
+function tonAddressKey(value) {\n  const s=String(value||"").trim();\n  const raw=s.match(/^(-?\\d+):([a-f0-9]{64})$/i);\n  if(raw)return raw[1]+":"+raw[2].toLowerCase();\n  try {\n    const b64=s.replace(/-/g,"+").replace(/_/g,"/");\n    const bytes=Uint8Array.from(atob(b64+"=".repeat((4-b64.length%4)%4)),c=>c.charCodeAt(0));\n    if(bytes.length!==36)return "";\n    const wc=bytes[1]>127?bytes[1]-256:bytes[1];\n    return wc+":"+Array.from(bytes.slice(2,34)).map(x=>x.toString(16).padStart(2,"0")).join("");\n  } catch { return ""; }\n}\nfunction decimalAmount(units, decimals) {
   const s=String(units).padStart(decimals+1,"0");
   return s.slice(0,-decimals)+"."+s.slice(-decimals);
 }
@@ -67,7 +67,7 @@ async function scanPaymentTransfers(env, invoices) {
         u.searchParams.set("jetton_master",cfg.contract);u.searchParams.set("limit","100");u.searchParams.set("sort","desc");u.searchParams.set("start_utime",String(oldest));
         const r=await fetch(u,{headers:env.TONCENTER_API_KEY?{"X-API-Key":env.TONCENTER_API_KEY}:{},signal:AbortSignal.timeout(10000)});
         const d=await r.json(); if(!r.ok) throw new Error("TON provider error");
-        for(const t of d.jetton_transfers||[]) if(!t.transaction_aborted && String(t.jetton_master||"").toLowerCase()===cfg.contract.toLowerCase()) found.push({network,hash:t.transaction_hash,units:String(t.amount),time:Number(t.transaction_now||0),to:cfg.recipient});
+        for(const t of d.jetton_transfers||[]) if(!t.transaction_aborted && String(t.jetton_master||"").toLowerCase()===cfg.contract.toLowerCase() && tonAddressKey(t.destination)===tonAddressKey(cfg.recipient)) found.push({network,hash:t.transaction_hash,units:String(t.amount),time:Number(t.transaction_now||0),to:t.destination});
       } else if (network==="TRON") {
         const u=new URL("https://api.trongrid.io/v1/accounts/"+cfg.recipient+"/transactions/trc20");
         u.searchParams.set("only_confirmed","true");u.searchParams.set("only_to","true");u.searchParams.set("contract_address",cfg.contract);u.searchParams.set("limit","200");u.searchParams.set("order_by","block_timestamp,desc");u.searchParams.set("min_timestamp",String(oldest*1000));
@@ -81,12 +81,12 @@ async function scanPaymentTransfers(env, invoices) {
           fetch(u,{signal:AbortSignal.timeout(10000)}),
           fetch("https://api.etherscan.io/v2/api?chainid="+cfg.chainId+"&module=proxy&action=eth_blockNumber&apikey="+encodeURIComponent(env.ETHERSCAN_API_KEY),{signal:AbortSignal.timeout(10000)})
         ]);
-        const d=await r.json(), bd=await br.json();if(!r.ok||d.status!=="1"||!Array.isArray(d.result))throw new Error("EVM explorer error");
+        const d=await r.json(), bd=await br.json();if(!r.ok || (d.status!=="1" && !(d.status==="0" && /no transactions found/i.test(String(d.message||"")))) || !Array.isArray(d.result||[]))throw new Error("EVM explorer error");
         const latest=Number(BigInt(bd.result||"0x0"));
         const minConf=network==="ETHEREUM"?12:15;
-        for(const t of d.result) {
+        for(const t of (d.result||[])) {
           const block=Number(t.blockNumber), conf=Number(t.confirmations||Math.max(0,latest-block+1));
-          if(String(t.contractAddress).toLowerCase()===cfg.contract.toLowerCase() && String(t.to).toLowerCase()===cfg.recipient.toLowerCase() && t.isError==="0" && conf>=minConf)
+          if(String(t.contractAddress).toLowerCase()===cfg.contract.toLowerCase() && String(t.to).toLowerCase()===cfg.recipient.toLowerCase() && conf>=minConf)
             found.push({network,hash:t.hash,units:String(t.value),time:Number(t.timeStamp),to:t.to});
         }
       }
