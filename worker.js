@@ -266,7 +266,7 @@ async function handleApi(request, env, url) {
       if (!Number.isFinite(Number(s.balance))) return json({ok:false,error:"Balance service returned an invalid balance"},502);
       return json({ok:true,balance:Number(s.balance),last_farm_at:Number(s.last_farm_at||0),last_daily_at:Number(s.last_daily_at||0),
         referrals:Number(s.referrals||0),referral_earned:Number(s.referral_earned||0),new_referrals:Number(s.new_referrals||0),
-        new_referral_reward:Number(s.new_referral_reward||0),ads_count:Number(s.ads_count||0),ads_cycle_started:Number(s.ads_cycle_started||0),
+        new_referral_reward:Number(s.new_referral_reward||0),ads_count:Number(s.ads_count||0),ads_cycle_started:Number(s.ads_cycle_started||0),ads_limit:Number(s.ads_limit||5),
         wallet_address:String(s.wallet_address||""),mining_active:s.mining_active===true,mining_started_at:Number(s.mining_started_at||0)});
     } catch(e) { return json({ok:false,error:e.message||"Could not reach the secure balance service"},502); }
   }
