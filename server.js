@@ -1,8 +1,11 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
 
 const PORT = Number(process.env.PORT || 3000);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
+const INDEX_FILE = path.join(__dirname, "public", "index.html");
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -14,7 +17,19 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
-function readBody(req, maxBytes = 32_768) {
+function sendApp(res) {
+  fs.readFile(INDEX_FILE, (error, html) => {
+    if (error) return sendJson(res, 500, { ok: false, error: "Mini App could not be loaded" });
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": html.length,
+      "cache-control": "no-cache"
+    });
+    res.end(html);
+  });
+}
+
+function readBody(req, maxBytes = 32768) {
   return new Promise((resolve, reject) => {
     let data = "";
     req.on("data", chunk => {
@@ -31,7 +46,6 @@ function readBody(req, maxBytes = 32_768) {
 
 function verifyTelegramInitData(initData) {
   if (!BOT_TOKEN || typeof initData !== "string" || !initData) return null;
-
   const params = new URLSearchParams(initData);
   const receivedHash = params.get("hash");
   if (!receivedHash || !/^[a-f0-9]{64}$/i.test(receivedHash)) return null;
@@ -41,23 +55,16 @@ function verifyTelegramInitData(initData) {
   const dataCheckString = entries.map(([key, value]) => key + "=" + value).join("\n");
   const secretKey = crypto.createHmac("sha256", "WebAppData").update(BOT_TOKEN).digest();
   const calculatedHash = crypto.createHmac("sha256", secretKey).update(dataCheckString).digest();
-
   const received = Buffer.from(receivedHash, "hex");
-  if (received.length !== calculatedHash.length ||
-      !crypto.timingSafeEqual(received, calculatedHash)) return null;
+  if (received.length !== calculatedHash.length || !crypto.timingSafeEqual(received, calculatedHash)) return null;
 
   const authDate = Number(params.get("auth_date"));
   const now = Math.floor(Date.now() / 1000);
   if (!Number.isFinite(authDate) || authDate > now + 60 || now - authDate > 86400) return null;
 
   let user;
-  try {
-    user = JSON.parse(params.get("user") || "null");
-  } catch {
-    return null;
-  }
+  try { user = JSON.parse(params.get("user") || "null"); } catch { return null; }
   if (!user || !Number.isSafeInteger(Number(user.id))) return null;
-
   return { id: String(user.id), first_name: user.first_name || "", username: user.username || "" };
 }
 
@@ -68,8 +75,8 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { ok: true, service: "my-drop-backend" });
   }
 
-  if (req.method === "GET" && url.pathname === "/") {
-    return sendJson(res, 200, { service: "My Drop API", status: "running" });
+  if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+    return sendApp(res);
   }
 
   if (req.method === "POST" && url.pathname === "/api/auth") {
@@ -88,5 +95,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log("My Drop backend listening on port " + PORT);
+  console.log("My Drop Mini App listening on port " + PORT);
 });
