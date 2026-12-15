@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 const BB_HOST = "api.bots.business";
 const BB_PREFIX = "/v1/bots/3016820/new-webhook";
 const ADSGRAM_BLOCK_ID = "65741";
+const ADMIN_TELEGRAM_ID = "7060197826";
 const queues = new Map();
 
 const PAYMENT_NETWORKS = {
@@ -295,7 +296,7 @@ async function handleApi(request, env, url) {
     try {
       const b=await bodyJson(request), user=await verifyInitData(b.initData,env.TELEGRAM_BOT_TOKEN);
       if (!user) return json({ok:false,error:"Invalid Telegram session"},401);
-      if (!env.ADMIN_TELEGRAM_ID || user.id!==String(env.ADMIN_TELEGRAM_ID)) return json({ok:false,error:"Admin access only"},403);
+      if (user.id !== ADMIN_TELEGRAM_ID) return json({ok:false,error:"Admin access only"},403);
       const meR=await fetch("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/getMe",{signal:AbortSignal.timeout(5000)});
       const me=await meR.json().catch(()=>null);
       if (!me?.ok || !me.result?.id) return json({ok:false,error:"Could not identify the bot"},502);
