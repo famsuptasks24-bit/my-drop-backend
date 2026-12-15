@@ -22,6 +22,7 @@ function amountUnits(network, seq) {
   return (base+BigInt(seq)*step).toString();
 }
 async function createInvoice(env, user, body) {
+  if (env.PAYMENTS_ENABLED !== "true") throw new Error("Payment activation is paused while blockchain verification is being tested");
   if (!env.PAYMENTS_DB) throw new Error("Payment database is not connected yet");
   const network=String(body.network||"").toUpperCase();
   const cfg=PAYMENT_NETWORKS[network];
@@ -106,7 +107,7 @@ async function creditPaidInvoice(env,row) {
   } catch(e) { console.error("Payment credit retry needed",row.invoice_id,e?.message||e); }
 }
 async function scanPayments(env) {
-  if(!env.PAYMENTS_DB) return;
+  if(env.PAYMENTS_ENABLED !== "true" || !env.PAYMENTS_DB) return;
   const now=Math.floor(Date.now()/1000);
   const rows=(await env.PAYMENTS_DB.prepare("SELECT * FROM payment_invoices WHERE status IN ('pending','paid') AND created_at>? ORDER BY created_at LIMIT 500").bind(now-86400).all()).results||[];
   const paidRows=rows.filter(x=>x.status==="paid"&&!x.credited_at);
