@@ -103,7 +103,50 @@ document.querySelectorAll('.nav button').forEach(btn=>btn.addEventListener('clic
 async function postJson(path,payload){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Request failed');return d}
 function formatTime(s){const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return [h,m,sec].map(x=>String(x).padStart(2,'0')).join(':')}
 function updateCooldowns(){if(!accountState)return;const now=Math.floor(Date.now()/1000),farmLeft=Math.max(0,14400-(now-(accountState.last_farm_at||0))),dailyLeft=Math.max(0,86400-(now-(accountState.last_daily_at||0)));const fb=document.getElementById('farmButton'),db=document.getElementById('dailyButton'),qdb=document.getElementById('dailyQuestButton');fb.disabled=farmLeft>0;fb.textContent=farmLeft?('Available in '+formatTime(farmLeft)):'Claim +100 DROP';document.getElementById('farmTimer').textContent=farmLeft?'Next claim in '+formatTime(farmLeft):'Ready to claim';db.disabled=dailyLeft>0;db.textContent=dailyLeft?('Claimed · '+formatTime(dailyLeft)):'Claim +50';if(qdb){qdb.disabled=dailyLeft>0;qdb.textContent=dailyLeft?('Claimed · '+formatTime(dailyLeft)):'Claim +50';document.getElementById('dailyQuestStatus').textContent=dailyLeft?'You claimed today · Next check-in in '+formatTime(dailyLeft):'Available now · Claim your +50 DROP daily reward';document.getElementById('dailyQuestProgress').textContent=dailyLeft?'Claimed':'Ready';document.getElementById('dailyQuestBar').style.width=dailyLeft?Math.round((1-dailyLeft/86400)*100)+'%':'0%';}}
-async function refreshBalance(){const status=document.getElementById('balanceStatus');try{const data=await postJson('/api/balance',{initData:currentInitData,bridgeUrl});accountState=data;const adCount=Math.min(10,Number(data.ads_count||0));document.getElementById('adsStatus').textContent=(10-adCount)+' ads remaining in this 4-hour cycle · +50 DROP each';document.getElementById('balance').innerHTML=Number(data.balance).toLocaleString()+' <small>DROP</small>';status.textContent='Live balance synced from Bots.Business';document.getElementById('refStat').textContent=Number(data.referrals||0);document.getElementById('refCount').textContent=Number(data.referrals||0);document.getElementById('refEarned').textContent=Number(data.referral_earned||0).toLocaleString()+' DROP';if(Number(data.new_referrals||0)>0)notifyReferral(data.new_referrals,data.new_referral_reward);if(data.wallet_address)document.getElementById('walletAddress').value=data.wallet_address;updateCooldowns()}catch(e){document.getElementById('balance').innerHTML='— <small>DROP</small>';status.textContent=e.message+' — your saved balance has not been reset.'}}
+let miningBaseBalance=0,miningSyncedAt=0,dropSweatTimer=null;
+function renderMiningBalance(){
+ const value=miningBaseBalance+(accountState&&accountState.mining_active?Math.max(0,Date.now()/1000-miningSyncedAt)/30:0);
+ document.getElementById('balance').innerHTML=value.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+' <small>DROP</small>';
+}
+function setMiningVisual(active){
+ const art=document.getElementById('miningDrop'),button=document.getElementById('dropStartButton'),drops=document.getElementById('sweatDrops');
+ art.classList.toggle('mining',active);button.textContent=active?'■ STOP':'▶ START';
+ button.setAttribute('aria-label',active?'Stop mining':'Start mining');
+ if(dropSweatTimer){clearInterval(dropSweatTimer);dropSweatTimer=null}
+ if(active){
+  dropSweatTimer=setInterval(()=>{if(!art.classList.contains('mining'))return;const d=document.createElement('i');d.className='sweat-drop';d.style.left=(25+Math.random()*50)+'%';drops.appendChild(d);d.addEventListener('animationend',()=>d.remove(),{once:true})},650);
+ }else{drops.replaceChildren()}
+}
+async function refreshBalance(){
+ const status=document.getElementById('balanceStatus');
+ try{
+  const data=await postJson('/api/balance',{initData:currentInitData,bridgeUrl});
+  accountState=data;miningBaseBalance=Number(data.balance||0);miningSyncedAt=Date.now()/1000;
+  const adCount=Math.min(10,Number(data.ads_count||0));
+  document.getElementById('adsStatus').textContent=(10-adCount)+' ads remaining in this 4-hour cycle · +50 DROP each';
+  status.textContent=data.mining_active?'Mining active · +10 DROP every 5 minutes':'Mining paused · tap START to earn';
+  setMiningVisual(data.mining_active===true);renderMiningBalance();
+  document.getElementById('refStat').textContent=Number(data.referrals||0);
+  document.getElementById('refCount').textContent=Number(data.referrals||0);
+  document.getElementById('refEarned').textContent=Number(data.referral_earned||0).toLocaleString()+' DROP';
+  if(Number(data.new_referrals||0)>0)notifyReferral(data.new_referrals,data.new_referral_reward);
+  if(data.wallet_address)document.getElementById('walletAddress').value=data.wallet_address;
+  updateCooldowns();
+ }catch(e){document.getElementById('balance').innerHTML='— <small>DROP</small>';status.textContent=e.message+' — your saved balance has not been reset.'}
+}
+async function toggleDropAnimation(){
+ const button=document.getElementById('dropStartButton');
+ if(!currentInitData){notify('Open My Drop inside Telegram to start mining.');return}
+ button.disabled=true;
+ try{
+  const action=accountState&&accountState.mining_active?'stop_mining':'start_mining';
+  await postJson('/api/action',{initData:currentInitData,bridgeUrl,action});
+  if(tg&&tg.HapticFeedback)tg.HapticFeedback.impactOccurred('light');
+  await refreshBalance();
+  notify(action==='start_mining'?'Mining started! Your DROP balance is growing.':'Mining stopped. Your earned DROP has been saved.');
+ }catch(e){notify(e.message)}
+ finally{button.disabled=false}
+}
 async function claimReward(action){const btn=action==='claim_farm'?document.getElementById('farmButton'):document.getElementById('dailyButton');btn.disabled=true;try{const d=await postJson('/api/action',{initData:currentInitData,bridgeUrl,action});if(!d.success)notify('Not ready yet. Try again in '+formatTime(d.retry_after||0));else notify('Success! +'+d.reward+' DROP added to your balance.');await refreshBalance()}catch(e){notify(e.message);btn.disabled=false}}
 async function watchAdsgram(){
  const btn=document.getElementById('watchAdButton');
@@ -173,15 +216,9 @@ async function checkAdminChannel(){
 async function saveWallet(){const btn=document.getElementById('walletButton'),address=document.getElementById('walletAddress').value.trim();if(!address){notify('Enter your TON wallet address first.');return}btn.disabled=true;try{await postJson('/api/action',{initData:currentInitData,bridgeUrl,action:'save_wallet',walletAddress:address});notify('TON wallet saved to your account.')}catch(e){notify(e.message)}finally{btn.disabled=false}}
 async function loadReferralLink(){try{const r=await fetch('/api/config');const d=await r.json();if(d.botUsername&&authedUser)document.getElementById('refLink').textContent='https://t.me/'+d.botUsername+'?start=ref_'+authedUser.id}catch{}}
 async function boot(){if(tg){tg.ready();tg.expand()}const initData=tg&&tg.initData;if(!initData){document.getElementById('profile').textContent='Preview mode';document.getElementById('authStatus').textContent='Open inside Telegram to sign in';document.getElementById('balanceStatus').textContent='Open from Telegram to load your real balance.';notify('Preview mode — open this Mini App from your Telegram bot.');return}try{currentInitData=initData;const data=await postJson('/api/auth',{initData});authedUser=data.user;if(String(data.user.id)==='7060197826'){document.getElementById('adminChannelPanel').style.display='block';document.getElementById('adminTaskPanel').style.display='block';}document.getElementById('profile').textContent=data.user.first_name||'My Drop miner';document.getElementById('authStatus').textContent='Telegram account verified';await Promise.all([refreshBalance(),loadReferralLink()])}catch(e){document.getElementById('profile').textContent='Not verified';document.getElementById('authStatus').textContent='Sign-in could not be verified';document.getElementById('balanceStatus').textContent=e.message;notify('Telegram sign-in failed. Please reopen the Mini App.')}}
-function toggleDropAnimation(){
- const art=document.getElementById('miningDrop'),button=document.getElementById('dropStartButton'),drops=document.getElementById('sweatDrops');
- const active=art.classList.toggle('mining');button.textContent=active?'● MINING':'▶ START';
- if(active){
-  if(tg&&tg.HapticFeedback)tg.HapticFeedback.impactOccurred('light');
-  if(!window.dropSweatTimer)window.dropSweatTimer=setInterval(()=>{if(!art.classList.contains('mining'))return;const d=document.createElement('i');d.className='sweat-drop';d.style.left=(25+Math.random()*50)+'%';drops.appendChild(d);d.addEventListener('animationend',()=>d.remove(),{once:true})},650);
- }else{if(window.dropSweatTimer){clearInterval(window.dropSweatTimer);window.dropSweatTimer=null}drops.replaceChildren()}
-}
 function copyReferral(){const text=document.getElementById('refLink').textContent;if(navigator.clipboard&&text.includes('https://'))navigator.clipboard.writeText(text).then(()=>notify('Invite link copied'));else notify('Referral link is not ready yet.')}
 setInterval(updateCooldowns,1000);
+setInterval(()=>{if(currentInitData&&accountState&&accountState.mining_active)refreshBalance();},15000);
+setInterval(()=>{if(accountState&&accountState.mining_active)renderMiningBalance();},100);
 boot();
 </script></body></html>
