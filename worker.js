@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 const BB_HOST = "api.bots.business";
 const BB_PREFIX = "/v1/bots/3016820/new-webhook";
-const ADSGRAM_BLOCK_ID = "65656";
+const ADSGRAM_BLOCK_ID = "65741";
 const queues = new Map();
 let botUsernameCache = null;
 
