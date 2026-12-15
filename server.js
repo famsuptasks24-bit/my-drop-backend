@@ -246,6 +246,38 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (req.method === "POST" && url.pathname === "/api/tasks") {
+    try {
+      const body = JSON.parse(await readBody(req) || "{}");
+      const user = verifyTelegramInitData(body.initData);
+      if (!user) return sendJson(res, 401, { ok: false, error: "Invalid or expired Telegram initData" });
+      const result = await withUserQueue(user.id, () => callUserBridge(body.bridgeUrl, user.id, { type: "get_tasks" }));
+      return sendJson(res, 200, { ok: true, tasks: Array.isArray(result.tasks) ? result.tasks : [] });
+    } catch (error) {
+      return sendJson(res, 502, { ok: false, error: error.message || "Could not load tasks" });
+    }
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/admin/tasks") {
+    try {
+      const body = JSON.parse(await readBody(req) || "{}");
+      const user = verifyTelegramInitData(body.initData);
+      if (!user) return sendJson(res, 401, { ok: false, error: "Invalid or expired Telegram initData" });
+      if (!ADMIN_TELEGRAM_ID || user.id !== ADMIN_TELEGRAM_ID) {
+        return sendJson(res, 403, { ok: false, error: "Admin access only" });
+      }
+      const type = body.action === "delete" ? "admin_delete_task" : "admin_add_task";
+      const payload = type === "admin_delete_task"
+        ? { type, task_id: String(body.taskId || "") }
+        : { type, title: String(body.title || ""), description: String(body.description || ""),
+            link: String(body.link || ""), reward: Number(body.reward || 0) };
+      const result = await withUserQueue(user.id, () => callUserBridge(body.bridgeUrl, user.id, payload));
+      return sendJson(res, 200, { ok: true, task: result.task || null, tasks: Array.isArray(result.tasks) ? result.tasks : [] });
+    } catch (error) {
+      return sendJson(res, 502, { ok: false, error: error.message || "Task management failed" });
+    }
+  }
+
   if (req.method === "GET" && url.pathname === "/api/config") {
     try {
       return sendJson(res, 200, { ok: true, botUsername: await getBotUsername() });
