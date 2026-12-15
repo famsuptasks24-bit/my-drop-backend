@@ -211,7 +211,9 @@ const server = http.createServer(async (req, res) => {
         new_referral_reward: Number(state.new_referral_reward || 0),
         ads_count: Number(state.ads_count || 0),
         ads_cycle_started: Number(state.ads_cycle_started || 0),
-        wallet_address: String(state.wallet_address || "")
+        wallet_address: String(state.wallet_address || ""),
+        mining_active: state.mining_active === true,
+        mining_started_at: Number(state.mining_started_at || 0)
       });
     } catch (error) {
       return sendJson(res, 502, { ok: false, error: error.message || "Could not reach the secure balance service" });
@@ -223,7 +225,7 @@ const server = http.createServer(async (req, res) => {
       const body = JSON.parse(await readBody(req) || "{}");
       const user = verifyTelegramInitData(body.initData);
       if (!user) return sendJson(res, 401, { ok: false, error: "Invalid or expired Telegram initData" });
-      const allowed = new Set(["claim_farm", "claim_daily", "claim_channel", "save_wallet"]);
+      const allowed = new Set(["claim_farm", "claim_daily", "claim_channel", "save_wallet", "start_mining", "stop_mining"]);
       if (!allowed.has(body.action)) return sendJson(res, 400, { ok: false, error: "Unsupported account action" });
       if (body.action === "claim_channel") {
         const memberResponse = await fetch("https://api.telegram.org/bot" + BOT_TOKEN + "/getChatMember", {
@@ -249,7 +251,9 @@ const server = http.createServer(async (req, res) => {
         ok: true, success: result.success !== false,
         code: result.code || null, retry_after: Number(result.retry_after || 0),
         reward: Number(result.reward || 0), balance: Number(result.balance || 0),
-        wallet_address: String(result.wallet_address || "")
+        wallet_address: String(result.wallet_address || ""),
+        mining_active: result.mining_active === true,
+        mining_started_at: Number(result.mining_started_at || 0)
       });
     } catch (error) {
       return sendJson(res, 502, { ok: false, error: error.message || "Account action failed" });
