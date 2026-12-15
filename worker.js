@@ -79,7 +79,7 @@ async function scanPaymentTransfers(env, invoices) {
     const oldest=Math.min(...rows.map(x=>Number(x.created_at)))-60;
     try {
       if (network==="TON") {
-        const u=new URL("https://toncenter.com/api/v3/jetton/transfers");
+        const u=new URL("https://toncenter.com/api/v3/jettons/transfers");
         u.searchParams.set("owner_address",cfg.recipient);u.searchParams.set("direction","in");
         u.searchParams.set("jetton_master",cfg.contract);u.searchParams.set("limit","100");u.searchParams.set("sort","desc");u.searchParams.set("start_utime",String(oldest));
         const r=await fetch(u,{headers:env.TONCENTER_API_KEY?{"X-API-Key":env.TONCENTER_API_KEY}:{},signal:AbortSignal.timeout(10000)});
