@@ -34,11 +34,21 @@
 .profile{background:linear-gradient(145deg,#1b3155,#0e1b35);box-shadow:inset 0 1px 0 #ffffff18}
 .quest button{flex:none;white-space:nowrap;padding:9px 11px;font-size:11px}.quest button:disabled{opacity:.75;background:#153d38;border-color:#287c69;color:#8ff0cf;cursor:default}.quest-copy small{line-height:1.45}
 /* Compact Home action labels */
-#farmButton,#dailyButton,#watchAdButton{font-size:12px;}</style></head>
+#farmButton,#dailyButton,#watchAdButton{font-size:12px;}
+/* Water-drop mining start control */
+.drop-art{overflow:visible}
+.drop-start{position:absolute;z-index:4;left:50%;bottom:4px;transform:translateX(-50%);padding:7px 13px;border-radius:999px;background:linear-gradient(110deg,#48d9ff,#287bff);border:1px solid #c7f5ff99;color:#06152e;font-size:10px;font-weight:900;letter-spacing:.7px;white-space:nowrap;box-shadow:0 4px 16px #25bfff88,inset 0 1px 0 #ffffffaa}
+.drop-start:active{transform:translateX(-50%) scale(.96)}
+.drop-art.mining img{animation:dropMining 1.5s ease-in-out infinite}
+@keyframes dropMining{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-9px) rotate(4deg)}}
+.sweat-drops{position:absolute;inset:0;pointer-events:none;z-index:3}
+.sweat-drop{position:absolute;top:38%;width:8px;height:11px;border-radius:70% 30% 65% 35%;background:linear-gradient(145deg,#e4fbff,#38bfff 65%,#1675ff);box-shadow:0 0 9px #50d8ff;animation:sweatFall 1.15s ease-in forwards}
+@keyframes sweatFall{0%{opacity:0;translate:0 0}15%{opacity:1}100%{opacity:0;translate:8px 70px;scale:.45}}
+</style></head>
 <body><main class="app">
 <header class="top"><div class="brand"><div class="drop-logo"><img src="/Glowing%20Blue%20Water%20Droplet.png" alt="My Drop water logo"></div><span>MY <span style="color:#61cfff">DROP</span></span></div><div class="profile" id="profile">Connecting…</div></header>
 <section class="page active" id="home">
-<div class="hero"><div class="hero-row"><div><div class="eyebrow">Your mining balance</div><div class="balance" id="balance">— <small>DROP</small></div><div class="sub" id="balanceStatus">Waiting for secure balance sync…</div><div class="status"><i class="dot"></i><span id="authStatus">Checking Telegram…</span></div></div><div class="drop-art"><img src="/Glowing%20Blue%20Water%20Droplet.png" alt="Glowing blue water droplet"></div></div></div>
+<div class="hero"><div class="hero-row"><div><div class="eyebrow">Your mining balance</div><div class="balance" id="balance">— <small>DROP</small></div><div class="sub" id="balanceStatus">Waiting for secure balance sync…</div><div class="status"><i class="dot"></i><span id="authStatus">Checking Telegram…</span></div></div><div class="drop-art" id="miningDrop"><img src="/Glowing%20Blue%20Water%20Droplet.png" alt="Glowing blue water droplet"><button class="drop-start" id="dropStartButton" type="button" onclick="toggleDropAnimation()">▶ START</button><div class="sweat-drops" id="sweatDrops" aria-hidden="true"></div></div></div></div>
 <div class="section-head"><h2>Your overview</h2><span class="hint">MY DROP ACCOUNT</span></div>
 <div class="stats"><div class="stat"><span class="icon">⚡</span><strong id="farmStat">+100</strong><span>Per farming cycle</span></div><div class="stat"><span class="icon">🎁</span><strong>+50</strong><span>Daily check-in</span></div><div class="stat"><span class="icon">👥</span><strong id="refStat">0</strong><span>Friends invited</span></div><div class="stat"><span class="icon">📺</span><strong>+50</strong><span>Per verified ad</span></div></div>
 <div class="section-head"><h2>Drop farming</h2><span class="hint">Every 4 hours</span></div>
@@ -163,6 +173,14 @@ async function checkAdminChannel(){
 async function saveWallet(){const btn=document.getElementById('walletButton'),address=document.getElementById('walletAddress').value.trim();if(!address){notify('Enter your TON wallet address first.');return}btn.disabled=true;try{await postJson('/api/action',{initData:currentInitData,bridgeUrl,action:'save_wallet',walletAddress:address});notify('TON wallet saved to your account.')}catch(e){notify(e.message)}finally{btn.disabled=false}}
 async function loadReferralLink(){try{const r=await fetch('/api/config');const d=await r.json();if(d.botUsername&&authedUser)document.getElementById('refLink').textContent='https://t.me/'+d.botUsername+'?start=ref_'+authedUser.id}catch{}}
 async function boot(){if(tg){tg.ready();tg.expand()}const initData=tg&&tg.initData;if(!initData){document.getElementById('profile').textContent='Preview mode';document.getElementById('authStatus').textContent='Open inside Telegram to sign in';document.getElementById('balanceStatus').textContent='Open from Telegram to load your real balance.';notify('Preview mode — open this Mini App from your Telegram bot.');return}try{currentInitData=initData;const data=await postJson('/api/auth',{initData});authedUser=data.user;if(String(data.user.id)==='7060197826'){document.getElementById('adminChannelPanel').style.display='block';document.getElementById('adminTaskPanel').style.display='block';}document.getElementById('profile').textContent=data.user.first_name||'My Drop miner';document.getElementById('authStatus').textContent='Telegram account verified';await Promise.all([refreshBalance(),loadReferralLink()])}catch(e){document.getElementById('profile').textContent='Not verified';document.getElementById('authStatus').textContent='Sign-in could not be verified';document.getElementById('balanceStatus').textContent=e.message;notify('Telegram sign-in failed. Please reopen the Mini App.')}}
+function toggleDropAnimation(){
+ const art=document.getElementById('miningDrop'),button=document.getElementById('dropStartButton'),drops=document.getElementById('sweatDrops');
+ const active=art.classList.toggle('mining');button.textContent=active?'● MINING':'▶ START';
+ if(active){
+  if(tg&&tg.HapticFeedback)tg.HapticFeedback.impactOccurred('light');
+  if(!window.dropSweatTimer)window.dropSweatTimer=setInterval(()=>{if(!art.classList.contains('mining'))return;const d=document.createElement('i');d.className='sweat-drop';d.style.left=(25+Math.random()*50)+'%';drops.appendChild(d);d.addEventListener('animationend',()=>d.remove(),{once:true})},650);
+ }else{if(window.dropSweatTimer){clearInterval(window.dropSweatTimer);window.dropSweatTimer=null}drops.replaceChildren()}
+}
 function copyReferral(){const text=document.getElementById('refLink').textContent;if(navigator.clipboard&&text.includes('https://'))navigator.clipboard.writeText(text).then(()=>notify('Invite link copied'));else notify('Referral link is not ready yet.')}
 setInterval(updateCooldowns,1000);
 boot();
