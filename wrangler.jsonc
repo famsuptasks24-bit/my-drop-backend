@@ -28,6 +28,7 @@
   },
   "vars": {
     "ADMIN_TELEGRAM_ID": "7060197826",
-    "DROP_CHANNEL_USERNAME": "@mydropfarm"
+    "DROP_CHANNEL_USERNAME": "@mydropfarm",
+    "PAYMENTS_ENABLED": "false"
   }
 }
