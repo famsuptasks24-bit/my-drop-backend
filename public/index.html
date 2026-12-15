@@ -54,6 +54,12 @@
 <div class="section-head"><h2>Drop farming</h2><span class="hint">Every 4 hours</span></div>
 <div class="farm"><div class="farm-top"><div class="farm-title">💧 Farming session</div><span class="pill">4H CYCLE</span></div><div class="farm-amount">+100 DROP</div><div class="sub">Claim +100 DROP once every four hours.</div><div class="progress"><i></i></div><div class="row-between"><span id="farmTimer">Ready to claim</span><span>4 hours</span></div><button class="primary full" id="farmButton" onclick="claimReward('claim_farm')">Claim +100 DROP</button></div>
 <div class="section-head"><h2>Quick actions</h2></div><div class="grid2"><div class="tile"><span class="big">🎁</span><b>Daily reward</b><small>Claim your +50 daily bonus.</small><button class="secondary" id="dailyButton" onclick="claimReward('claim_daily')">Claim +50</button></div><div class="tile"><span class="big">📺</span><b>Rewarded ads</b><small id="adsStatus">Earn +50 for each verified ad · up to 10 per 4 hours.</small><button class="secondary" id="watchAdButton" onclick="watchAdsgram()">Watch ad · +50 DROP</button></div></div>
+<div class="wallet" style="margin-top:14px">
+<div style="font-size:24px">📺</div><b>Increase your ads limit</b>
+<p>Need more rewarded-ad opportunities? Upgrade your limit by <strong>+5 ads per 4-hour cycle</strong> for <strong>0.03 USDT</strong>.</p>
+<button class="secondary full" disabled>Payment setup coming soon</button>
+<p class="muted">Payments are not active yet. Do not send USDT to any address for this upgrade until an official in-app payment flow is available.</p>
+</div>
 <div class="notice">Your DROP mining balance is intended to be recorded for future token distribution. Token distribution is not live yet. Keep your account details safe.</div>
 </section>
 <section class="page" id="quests"><div class="section-head"><h2>Quests & rewards</h2><span class="hint">EARN MORE DROP</span></div>
@@ -66,12 +72,7 @@
 <div class="section-head"><h2>Community tasks</h2><span class="hint">TASK BOARD</span></div>
 <p class="muted" style="font-size:12px;line-height:1.6;margin:0 2px 14px">Find official My Drop activities and partner missions here. Only tasks published by the project admin appear on this board.</p>
 <div id="taskList"><div class="wallet"><b>Loading tasks…</b><p>Connecting to the task board.</p></div></div>
-<div class="wallet" style="margin-top:14px">
-<div style="font-size:24px">📺</div><b>Increase your ads limit</b>
-<p>Need more rewarded-ad opportunities? Upgrade your limit by <strong>+5 ads per 4-hour cycle</strong> for <strong>0.03 USDT</strong>.</p>
-<button class="secondary full" disabled>Payment setup coming soon</button>
-<p class="muted">Payments are not active yet. Do not send USDT to any address for this upgrade until an official in-app payment flow is available.</p>
-</div>
+
 <div class="wallet" id="adminTaskPanel" style="display:none;margin-top:14px">
 <b>🛠 Admin · Publish a task</b><p>Only the project admin account can publish or remove tasks.</p>
 <form id="adminTaskForm" onsubmit="submitAdminTask(event)">
