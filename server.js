@@ -5,8 +5,39 @@ const path = require("node:path");
 
 const PORT = Number(process.env.PORT || 3000);
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
+const BB_HOST = "api.bots.business";
+const BB_PATH_PREFIX = "/v1/bots/3016820/new-webhook";
+const userQueues = new Map();
 const INDEX_FILE = path.join(__dirname, "public", "index.html");
 const LOGO_FILE = path.join(__dirname, "Glowing Blue Water Droplet.png");
+
+
+function validateBridgeUrl(value) {
+  if (typeof value !== "string" || value.length > 4096) return null;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:" || parsed.hostname !== BB_HOST ||
+        parsed.port || !parsed.pathname.startsWith(BB_PATH_PREFIX) ||
+        parsed.username || parsed.password) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+async function withUserQueue(userId, task) {
+  const previous = userQueues.get(userId) || Promise.resolve();
+  let release;
+  const current = new Promise(resolve => { release = resolve; });
+  userQueues.set(userId, previous.then(() => current));
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (userQueues.get(userId) === current) userQueues.delete(userId);
+  }
+}
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -103,20 +134,15 @@ const server = http.createServer(async (req, res) => {
       const user = verifyTelegramInitData(body.initData);
       if (!user) return sendJson(res, 401, { ok: false, error: "Invalid or expired Telegram initData" });
 
-      const bridgeUrl = process.env.BB_BRIDGE_URL || "";
-      const bridgeSecret = process.env.BB_BRIDGE_SECRET || "";
-      if (!bridgeUrl || !bridgeSecret) {
-        return sendJson(res, 503, { ok: false, error: "Secure balance bridge is not configured yet" });
+      const bridgeUrl = validateBridgeUrl(body.bridgeUrl);
+      if (!bridgeUrl) {
+        return sendJson(res, 400, { ok: false, error: "Open My Drop using the button in the Telegram bot to connect your account" });
       }
 
       const bridgeResponse = await fetch(bridgeUrl, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          type: "get_balance",
-          telegram_id: user.id,
-          bridge_secret: bridgeSecret
-        }),
+        body: JSON.stringify({ type: "get_state" }),
         signal: AbortSignal.timeout(8000)
       });
       const bridgeData = await bridgeResponse.json().catch(() => null);
