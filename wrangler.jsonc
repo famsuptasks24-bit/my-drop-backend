@@ -25,5 +25,9 @@
     "crons": [
       "* * * * *"
     ]
+  },
+  "vars": {
+    "ADMIN_TELEGRAM_ID": "7060197826",
+    "DROP_CHANNEL_USERNAME": "@mydropfarm"
   }
 }
