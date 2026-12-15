@@ -100,7 +100,26 @@ function notifyReferral(count,reward){
 }
 function notify(message){const old=document.querySelector('.toast');if(old)old.remove();const el=document.createElement('div');el.className='toast';el.textContent=message;document.body.appendChild(el);setTimeout(()=>el.remove(),3200)}
 document.querySelectorAll('.nav button').forEach(btn=>btn.addEventListener('click',()=>{document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x===btn));document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===btn.dataset.page));if(btn.dataset.page==='tasks'&&currentInitData)loadTasks();if(tg&&tg.HapticFeedback)tg.HapticFeedback.selectionChanged()}));
-async function postJson(path,payload){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Request failed');return d}
+async function postJson(path,payload){
+ const retryable=path==='/api/auth'||path==='/api/balance'||path==='/api/tasks';
+ const waits=[0,1000,2000,4000,7000,10000,10000,10000];let lastError;
+ for(let attempt=0;attempt<waits.length;attempt++){
+  if(waits[attempt]){const status=document.getElementById('balanceStatus');if(retryable&&status)status.textContent='Waking the server and reconnecting… ('+(attempt+1)+'/'+waits.length+')';await new Promise(resolve=>setTimeout(resolve,waits[attempt]));}
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),20000);
+  try{
+   const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:controller.signal,cache:'no-store'});
+   let d;try{d=await r.json()}catch{throw new Error('The server returned an unreadable response')}
+   if(r.ok&&d.ok)return d;
+   const error=new Error(d.error||'Request failed');error.status=r.status;
+   if(!retryable||[400,401,403,404].includes(r.status))throw error;
+   lastError=error;
+  }catch(error){
+   if(!retryable||[400,401,403,404].includes(error.status))throw error;
+   lastError=error.name==='AbortError'?new Error('The server is taking longer than expected to wake up'):error;
+  }finally{clearTimeout(timeout)}
+ }
+ throw lastError||new Error('Could not connect to the server. Please try again.');
+}
 function formatTime(s){const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;return [h,m,sec].map(x=>String(x).padStart(2,'0')).join(':')}
 function updateCooldowns(){if(!accountState)return;const now=Math.floor(Date.now()/1000),farmLeft=Math.max(0,14400-(now-(accountState.last_farm_at||0))),dailyLeft=Math.max(0,86400-(now-(accountState.last_daily_at||0)));const fb=document.getElementById('farmButton'),db=document.getElementById('dailyButton'),qdb=document.getElementById('dailyQuestButton');fb.disabled=farmLeft>0;fb.textContent=farmLeft?('Available in '+formatTime(farmLeft)):'Claim +100 DROP';document.getElementById('farmTimer').textContent=farmLeft?'Next claim in '+formatTime(farmLeft):'Ready to claim';db.disabled=dailyLeft>0;db.textContent=dailyLeft?('Claimed · '+formatTime(dailyLeft)):'Claim +50';if(qdb){qdb.disabled=dailyLeft>0;qdb.textContent=dailyLeft?('Claimed · '+formatTime(dailyLeft)):'Claim +50';document.getElementById('dailyQuestStatus').textContent=dailyLeft?'You claimed today · Next check-in in '+formatTime(dailyLeft):'Available now · Claim your +50 DROP daily reward';document.getElementById('dailyQuestProgress').textContent=dailyLeft?'Claimed':'Ready';document.getElementById('dailyQuestBar').style.width=dailyLeft?Math.round((1-dailyLeft/86400)*100)+'%':'0%';}}
 let miningBaseBalance=0,miningSyncedAt=0,dropSweatTimer=null;
@@ -117,22 +136,28 @@ function setMiningVisual(active){
   dropSweatTimer=setInterval(()=>{if(!art.classList.contains('mining'))return;const d=document.createElement('i');d.className='sweat-drop';d.style.left=(25+Math.random()*50)+'%';drops.appendChild(d);d.addEventListener('animationend',()=>d.remove(),{once:true})},650);
  }else{drops.replaceChildren()}
 }
+let balanceRefreshPromise=null,lastBalanceSyncAt=0;
 async function refreshBalance(){
+ if(balanceRefreshPromise)return balanceRefreshPromise;
  const status=document.getElementById('balanceStatus');
- try{
-  const data=await postJson('/api/balance',{initData:currentInitData,bridgeUrl});
-  accountState=data;miningBaseBalance=Number(data.balance||0);miningSyncedAt=Date.now()/1000;
-  const adCount=Math.min(10,Number(data.ads_count||0));
-  document.getElementById('adsStatus').textContent=(10-adCount)+' ads remaining in this 4-hour cycle · +50 DROP each';
-  status.textContent=data.mining_active?'Mining active · +10 DROP every 5 minutes':'Mining paused · tap START to earn';
-  setMiningVisual(data.mining_active===true);renderMiningBalance();
-  document.getElementById('refStat').textContent=Number(data.referrals||0);
-  document.getElementById('refCount').textContent=Number(data.referrals||0);
-  document.getElementById('refEarned').textContent=Number(data.referral_earned||0).toLocaleString()+' DROP';
-  if(Number(data.new_referrals||0)>0)notifyReferral(data.new_referrals,data.new_referral_reward);
-  if(data.wallet_address)document.getElementById('walletAddress').value=data.wallet_address;
-  updateCooldowns();
- }catch(e){document.getElementById('balance').innerHTML='— <small>DROP</small>';status.textContent=e.message+' — your saved balance has not been reset.'}
+ balanceRefreshPromise=(async()=>{
+  try{
+   if(!currentInitData)throw new Error('Open My Drop inside Telegram to load your account.');
+   const data=await postJson('/api/balance',{initData:currentInitData,bridgeUrl});
+   accountState=data;miningBaseBalance=Number(data.balance||0);miningSyncedAt=Date.now()/1000;lastBalanceSyncAt=Date.now();
+   const adCount=Math.min(10,Number(data.ads_count||0));
+   document.getElementById('adsStatus').textContent=(10-adCount)+' ads remaining in this 4-hour cycle · +50 DROP each';
+   status.textContent=data.mining_active?'Mining active · +10 DROP every 5 minutes':'Mining paused · tap START to earn';
+   setMiningVisual(data.mining_active===true);renderMiningBalance();
+   document.getElementById('refStat').textContent=Number(data.referrals||0);
+   document.getElementById('refCount').textContent=Number(data.referrals||0);
+   document.getElementById('refEarned').textContent=Number(data.referral_earned||0).toLocaleString()+' DROP';
+   if(Number(data.new_referrals||0)>0)notifyReferral(data.new_referrals,data.new_referral_reward);
+   if(data.wallet_address)document.getElementById('walletAddress').value=data.wallet_address;
+   updateCooldowns();
+  }catch(e){document.getElementById('balance').innerHTML='— <small>DROP</small>';status.textContent=e.message+' — reconnecting automatically; your saved balance has not been reset.'}
+ })();
+ try{await balanceRefreshPromise}finally{balanceRefreshPromise=null}
 }
 async function toggleDropAnimation(){
  const button=document.getElementById('dropStartButton');
@@ -215,10 +240,44 @@ async function checkAdminChannel(){
 }
 async function saveWallet(){const btn=document.getElementById('walletButton'),address=document.getElementById('walletAddress').value.trim();if(!address){notify('Enter your TON wallet address first.');return}btn.disabled=true;try{await postJson('/api/action',{initData:currentInitData,bridgeUrl,action:'save_wallet',walletAddress:address});notify('TON wallet saved to your account.')}catch(e){notify(e.message)}finally{btn.disabled=false}}
 async function loadReferralLink(){try{const r=await fetch('/api/config');const d=await r.json();if(d.botUsername&&authedUser)document.getElementById('refLink').textContent='https://t.me/'+d.botUsername+'?start=ref_'+authedUser.id}catch{}}
-async function boot(){if(tg){tg.ready();tg.expand()}const initData=tg&&tg.initData;if(!initData){document.getElementById('profile').textContent='Preview mode';document.getElementById('authStatus').textContent='Open inside Telegram to sign in';document.getElementById('balanceStatus').textContent='Open from Telegram to load your real balance.';notify('Preview mode — open this Mini App from your Telegram bot.');return}try{currentInitData=initData;const data=await postJson('/api/auth',{initData});authedUser=data.user;if(String(data.user.id)==='7060197826'){document.getElementById('adminChannelPanel').style.display='block';document.getElementById('adminTaskPanel').style.display='block';}document.getElementById('profile').textContent=data.user.first_name||'My Drop miner';document.getElementById('authStatus').textContent='Telegram account verified';await Promise.all([refreshBalance(),loadReferralLink()])}catch(e){document.getElementById('profile').textContent='Not verified';document.getElementById('authStatus').textContent='Sign-in could not be verified';document.getElementById('balanceStatus').textContent=e.message;notify('Telegram sign-in failed. Please reopen the Mini App.')}}
+let bootRetryTimer=null;
+async function boot(){
+ if(tg){tg.ready();tg.expand()}
+ const initData=tg&&tg.initData;
+ if(!initData){document.getElementById('profile').textContent='Preview mode';document.getElementById('authStatus').textContent='Open inside Telegram to sign in';document.getElementById('balanceStatus').textContent='Open from Telegram to load your real balance.';notify('Preview mode — open this Mini App from your Telegram bot.');return}
+ try{
+  currentInitData=initData;
+  const data=await postJson('/api/auth',{initData});
+  authedUser=data.user;
+  if(String(data.user.id)==='7060197826'){document.getElementById('adminChannelPanel').style.display='block';document.getElementById('adminTaskPanel').style.display='block';}
+  document.getElementById('profile').textContent=data.user.first_name||'My Drop miner';
+  document.getElementById('authStatus').textContent='Telegram account verified';
+  if(bootRetryTimer){clearTimeout(bootRetryTimer);bootRetryTimer=null}
+  await Promise.all([refreshBalance(),loadReferralLink()]);
+ }catch(e){
+  document.getElementById('profile').textContent=e.status===401?'Session expired':'Connecting…';
+  document.getElementById('authStatus').textContent=e.status===401?'Please reopen My Drop from Telegram':'Waiting for the server to respond';
+  document.getElementById('balanceStatus').textContent=e.message+' — trying again automatically.';
+  if(e.status!==401&&e.status!==403&&!bootRetryTimer)bootRetryTimer=setTimeout(()=>{bootRetryTimer=null;boot()},15000);
+ }
+}
 function copyReferral(){const text=document.getElementById('refLink').textContent;if(navigator.clipboard&&text.includes('https://'))navigator.clipboard.writeText(text).then(()=>notify('Invite link copied'));else notify('Referral link is not ready yet.')}
+let lastResumeSync=0;
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='visible'&&currentInitData&&Date.now()-lastResumeSync>5000){
+  lastResumeSync=Date.now();
+  if(tg&&tg.initData)currentInitData=tg.initData;
+  refreshBalance();
+  const activePage=document.querySelector('.nav button.active')?.dataset.page;
+  if(activePage==='tasks')loadTasks();
+ }
+});
 setInterval(updateCooldowns,1000);
-setInterval(()=>{if(currentInitData&&accountState&&accountState.mining_active)refreshBalance();},15000);
+setInterval(()=>{
+ if(!currentInitData||document.visibilityState!=='visible')return;
+ const interval=accountState&&accountState.mining_active?15000:60000;
+ if(!lastBalanceSyncAt||Date.now()-lastBalanceSyncAt>=interval)refreshBalance();
+},15000);
 setInterval(()=>{if(accountState&&accountState.mining_active)renderMiningBalance();},100);
 boot();
 </script></body></html>
