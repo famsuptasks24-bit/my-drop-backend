@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 
 const BB_HOST = "api.bots.business";
 const BB_PREFIX = "/v1/bots/3016820/new-webhook";
@@ -249,6 +249,79 @@ async function handleApi(request, env, url) {
     } catch(e) { return json({ok:false,error:e.message||"Adsgram callback failed"},502); }
   }
 
+
+  if (method==="GET" && path==="/monetag/postback") {
+    try {
+      if (!env.MONETAG_POSTBACK_SECRET || !env.PAYMENTS_DB) return json({ok:false,error:"Monetag postback is not configured"},503);
+      const supplied=String(url.searchParams.get("secret")||""), expected=String(env.MONETAG_POSTBACK_SECRET);
+      const a=new TextEncoder().encode(supplied), b=new TextEncoder().encode(expected);
+      if (a.length!==b.length || !timingSafeEqual(Buffer.from(a),Buffer.from(b))) return json({ok:false,error:"Invalid postback secret"},403);
+      const ymid=String(url.searchParams.get("ymid")||""), zone=String(url.searchParams.get("zone_id")||"");
+      const telegramId=String(url.searchParams.get("telegram_id")||""), eventType=String(url.searchParams.get("event_type")||"");
+      const rewardType=String(url.searchParams.get("reward_event_type")||""), subZone=String(url.searchParams.get("sub_zone_id")||"");
+      const price=String(url.searchParams.get("estimated_price")||"0");
+      if (!/^[A-Za-z0-9._-]{8,120}$/.test(ymid) || zone!=="12503612" || (telegramId && !/^\d{5,20}$/.test(telegramId)) || !["impression","click"].includes(eventType) || !["valued","non_valued"].includes(rewardType)) return json({ok:false,error:"Invalid Monetag postback parameters"},400);
+      if (eventType==="click") return json({ok:true,accepted:true,ignored:"click"});
+      const row=await env.PAYMENTS_DB.prepare("SELECT telegram_id,status FROM monetag_ad_events WHERE ymid=?").bind(ymid).first();
+      if (!row) return json({ok:false,error:"Unknown Monetag event"},404);
+      if (telegramId && String(row.telegram_id)!==telegramId) return json({ok:false,error:"Telegram user mismatch"},403);
+      const status=rewardType==="valued"?"ready":"non_valued";
+      await env.PAYMENTS_DB.prepare("UPDATE monetag_ad_events SET sub_zone_id=?,event_type=?,reward_event_type=?,estimated_price=?,status=?,confirmed_at=? WHERE ymid=? AND status='pending'")
+        .bind(subZone,eventType,rewardType,price,status,Math.floor(Date.now()/1000),ymid).run();
+      return json({ok:true,accepted:true,status});
+    } catch(e) { return json({ok:false,error:e.message||"Monetag postback failed"},500); }
+  }
+  if (method==="POST" && path==="/api/monetag/start") {
+    try {
+      const b=await bodyJson(request), user=await verifyInitData(b.initData,env.TELEGRAM_BOT_TOKEN);
+      if (!user) return json({ok:false,error:"Invalid or expired Telegram initData"},401);
+      if (!env.PAYMENTS_DB) return json({ok:false,error:"Ad event database is not connected"},503);
+      if (!safeBridge(b.bridgeUrl)) return json({ok:false,error:"Open My Drop from your Telegram bot link first"},400);
+      const state=await queued(user.id,()=>bridge(b.bridgeUrl,user.id,{type:"get_state"}));
+      const count=Number(state.ads_count||0), limit=Number(state.ads_limit||5);
+      if (count>=limit) return json({ok:false,error:"You have reached your "+limit+"-ad limit for this 4-hour cycle."},429);
+      const ymid=randomUUID().replace(/-/g,""), now=Math.floor(Date.now()/1000);
+      await env.PAYMENTS_DB.prepare("INSERT INTO monetag_ad_events (ymid,telegram_id,zone_id,request_var,status,created_at) VALUES (?,?,?,?,?,?)")
+        .bind(ymid,user.id,"12503612","watch_ad_button","pending",now).run();
+      return json({ok:true,ymid});
+    } catch(e) { return json({ok:false,error:e.message||"Could not prepare Monetag ad"},502); }
+  }
+  if (method==="POST" && path==="/api/monetag/claim") {
+    try {
+      const b=await bodyJson(request), user=await verifyInitData(b.initData,env.TELEGRAM_BOT_TOKEN);
+      if (!user) return json({ok:false,error:"Invalid or expired Telegram initData"},401);
+      if (!env.PAYMENTS_DB) return json({ok:false,error:"Ad event database is not connected"},503);
+      if (!safeBridge(b.bridgeUrl)) return json({ok:false,error:"Open My Drop from your Telegram bot link first"},400);
+      const ymid=String(b.ymid||"");
+      if (!/^[A-Za-z0-9._-]{8,120}$/.test(ymid)) return json({ok:false,error:"Invalid ad event reference"},400);
+      const row=await env.PAYMENTS_DB.prepare("SELECT status FROM monetag_ad_events WHERE ymid=? AND telegram_id=?").bind(ymid,user.id).first();
+      if (!row) return json({ok:false,error:"Ad event not found"},404);
+      if (row.status==="credited") return json({ok:true,credited:true,duplicate:true});
+      if (row.status==="non_valued") return json({ok:true,credited:false,status:"non_valued"});
+      if (row.status==="limit_reached") return json({ok:true,credited:false,status:"limit_reached"});
+      if (row.status!=="ready") return json({ok:true,credited:false,pending:true,status:row.status});
+      const lock=await env.PAYMENTS_DB.prepare("UPDATE monetag_ad_events SET status='processing' WHERE ymid=? AND telegram_id=? AND status='ready'").bind(ymid,user.id).run();
+      if (Number(lock?.meta?.changes||0)!==1) {
+        const latest=await env.PAYMENTS_DB.prepare("SELECT status FROM monetag_ad_events WHERE ymid=? AND telegram_id=?").bind(ymid,user.id).first();
+        return json({ok:true,credited:latest?.status==="credited",pending:latest?.status!=="credited",status:latest?.status||"unknown"});
+      }
+      try {
+        const result=await queued(user.id,()=>bridge(b.bridgeUrl,user.id,{type:"credit_monetag_ad",ymid}));
+        if (result.credited!==true && result.duplicate!==true) {
+          const status=result.code==="ads_limit"?"limit_reached":"ready";
+          await env.PAYMENTS_DB.prepare("UPDATE monetag_ad_events SET status=? WHERE ymid=? AND status='processing'").bind(status,ymid).run();
+          return json({ok:true,credited:false,status,code:result.code||null});
+        }
+        await env.PAYMENTS_DB.prepare("UPDATE monetag_ad_events SET status='credited',credited_at=? WHERE ymid=? AND status='processing'")
+          .bind(Math.floor(Date.now()/1000),ymid).run();
+        return json({ok:true,credited:true,reward:50,balance:Number(result.balance||0),duplicate:result.duplicate===true});
+      } catch(e) {
+        await env.PAYMENTS_DB.prepare("UPDATE monetag_ad_events SET status='ready' WHERE ymid=? AND status='processing'").bind(ymid).run();
+        throw e;
+      }
+    } catch(e) { return json({ok:false,error:e.message||"Could not credit Monetag reward"},502); }
+  }
+
   if (method==="POST" && path==="/api/payments/create") {
     try {
       const b=await bodyJson(request), user=await verifyInitData(b.initData,env.TELEGRAM_BOT_TOKEN);
@@ -361,7 +434,7 @@ export default {
   async scheduled(event, env, ctx) { ctx.waitUntil(scanPayments(env)); },
   async fetch(request, env) {
     const url=new URL(request.url);
-    if (url.pathname.startsWith("/api/") || url.pathname==="/health") {
+    if (url.pathname.startsWith("/api/") || url.pathname==="/health" || url.pathname==="/monetag/postback") {
       if (request.method==="OPTIONS") return new Response(null,{status:204,headers:{
         "access-control-allow-origin":url.origin,"access-control-allow-methods":"GET,POST,OPTIONS",
         "access-control-allow-headers":"content-type","access-control-max-age":"86400"
