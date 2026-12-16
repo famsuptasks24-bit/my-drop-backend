@@ -6,6 +6,7 @@
 <title>My Drop — Mine & Earn</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="https://sad.adsgram.ai/js/sad.min.js"></script>
+<script src="https://libtl.com/sdk.js" data-zone="12503612" data-sdk="show_12503612"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -103,7 +104,7 @@
 <div class="stats"><div class="stat"><span class="icon">⚡</span><strong id="farmStat">+100</strong><span>Per farming cycle</span></div><div class="stat"><span class="icon">🎁</span><strong>+50</strong><span>Daily check-in</span></div><div class="stat"><span class="icon">👥</span><strong id="refStat">0</strong><span>Friends invited</span></div><div class="stat"><span class="icon">📺</span><strong>+50</strong><span>Per verified ad</span></div></div>
 <div class="section-head"><h2>Drop farming</h2><span class="hint">Every 4 hours</span></div>
 <div class="farm"><div class="farm-top"><div class="farm-title">💧 Farming session</div><span class="pill">4H CYCLE</span></div><div class="farm-amount">+100 DROP</div><div class="sub">Claim +100 DROP once every four hours.</div><div class="progress"><i></i></div><div class="row-between"><span id="farmTimer">Ready to claim</span><span>4 hours</span></div><button class="primary full" id="farmButton" onclick="claimReward('claim_farm')">Claim +100 DROP</button></div>
-<div class="section-head"><h2>Quick actions</h2></div><div class="grid2"><div class="tile"><span class="big">🎁</span><b>Daily reward</b><small>Claim your +50 daily bonus.</small><button class="secondary" id="dailyButton" onclick="claimReward('claim_daily')">Claim +50</button></div><div class="tile"><span class="big">📺</span><b>Rewarded ads</b><small id="adsStatus">Earn +50 for each verified ad · up to 5 per 4 hours.</small><button class="secondary" id="watchAdButton" onclick="watchAdsgram()">Watch ad · +50 DROP</button></div></div>
+<div class="section-head"><h2>Quick actions</h2></div><div class="grid2"><div class="tile"><span class="big">🎁</span><b>Daily reward</b><small>Claim your +50 daily bonus.</small><button class="secondary" id="dailyButton" onclick="claimReward('claim_daily')">Claim +50</button></div><div class="tile"><span class="big">📺</span><b>Rewarded ads</b><small id="adsStatus">Earn +50 for each verified ad · up to 5 per 4 hours.</small><button class="secondary" id="watchAdButton" onclick="watchAdsgram()">Watch ad · +50 DROP</button></div><div class="tile"><span class="big">💧</span><b>Monetag rewarded ad</b><small id="monetagStatus">Watch a Monetag ad and earn +50 DROP after server verification.</small><button class="secondary" id="watchMonetagButton" onclick="watchMonetag()">Watch Monetag · +50 DROP</button></div></div>
 <div class="wallet" style="margin-top:14px">
 <div style="font-size:24px">📺</div><b>Increase your ads limit</b>
 <p>Need more rewarded-ad opportunities? Upgrade your limit by <strong>+10 ads per 4-hour cycle</strong> for <strong>0.03 USDT</strong>.</p>
@@ -263,6 +264,52 @@ async function toggleDropAnimation(){
  finally{button.disabled=false}
 }
 async function claimReward(action){const btn=action==='claim_farm'?document.getElementById('farmButton'):document.getElementById('dailyButton');btn.disabled=true;try{const d=await postJson('/api/action',{initData:currentInitData,bridgeUrl,action});if(!d.success)notify('Not ready yet. Try again in '+formatTime(d.retry_after||0));else notify('Success! +'+d.reward+' DROP added to your balance.');await refreshBalance()}catch(e){notify(e.message);btn.disabled=false}}
+async function watchMonetag(){
+ const btn=document.getElementById('watchMonetagButton'),status=document.getElementById('monetagStatus');
+ if(!btn||btn.disabled)return;
+ if(!currentInitData){notify('Open My Drop inside Telegram to watch Monetag ads.');return}
+ if(typeof window.show_12503612!=='function'){notify('Monetag is still loading. Please try again in a moment.');return}
+ btn.disabled=true;btn.textContent='Preparing ad…';
+ try{
+  const started=await postJson('/api/monetag/start',{initData:currentInitData,bridgeUrl});
+  if(status)status.textContent='Loading your Monetag rewarded ad…';
+  btn.textContent='Ad loading…';
+  const result=await window.show_12503612({ymid:started.ymid,requestVar:'watch_ad_button',type:'end'});
+  if(result?.reward_event_type==='non_valued'){
+   if(status)status.textContent='Monetag did not confirm a valued impression. No reward was issued.';
+   notify('Ad completed, but Monetag marked it non-valued. No DROP reward.');
+   btn.disabled=false;btn.textContent='Watch Monetag · +50 DROP';return;
+  }
+  btn.textContent='Verifying reward…';
+  if(status)status.textContent='Ad finished. Waiting for Monetag server confirmation…';
+  let claim=null;
+  for(let attempt=0;attempt<8;attempt++){
+   await new Promise(resolve=>setTimeout(resolve,1500));
+   claim=await postJson('/api/monetag/claim',{initData:currentInitData,bridgeUrl,ymid:started.ymid});
+   if(claim.credited||claim.status==='non_valued'||claim.status==='limit_reached')break;
+  }
+  if(claim?.credited){
+   notify('Monetag verified! +'+(claim.reward||50)+' DROP added.');
+   if(status)status.textContent='Monetag reward verified and credited.';
+   await refreshBalance();
+  }else if(claim?.status==='non_valued'){
+   notify('Monetag marked this ad non-valued. No DROP reward.');
+   if(status)status.textContent='This impression was non-valued; no reward was credited.';
+  }else if(claim?.status==='limit_reached'){
+   notify('Your rewarded-ad limit has been reached.');
+   if(status)status.textContent='Ad limit reached for this cycle.';
+  }else{
+   notify('Ad received. Monetag confirmation is still pending; check your balance again shortly.');
+   if(status)status.textContent='Monetag confirmation pending. Your reward will be credited after the server confirms it.';
+   await refreshBalance();
+  }
+ }catch(e){
+  notify(e.message||'Monetag ad could not be shown. Please try again.');
+  if(status)status.textContent='Monetag ad unavailable. Please try again.';
+ }finally{
+  btn.disabled=false;btn.textContent='Watch Monetag · +50 DROP';
+ }
+}
 async function watchAdsgram(){
  const btn=document.getElementById('watchAdButton');
  if(!currentInitData){notify('Open My Drop inside Telegram to watch rewarded ads.');return}
