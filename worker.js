@@ -8,26 +8,17 @@ const APP_HTML = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"u
  const btn=document.getElementById('watchAdButton');
  if(!currentInitData){notify('Open My Drop inside Telegram to watch ads.');return}
  const before=Number(accountState&&accountState.ads_count||0);
- const limit=Math.min(5,Math.max(0,Number(accountState&&accountState.ads_limit||5)));
  if(before>=5){
   const cycle=Number(accountState&&accountState.ads_cycle_started||0);
   const wait=cycle>0?Math.max(0,14400-(Math.floor(Date.now()/1000)-cycle)):14400;
   notify('You have reached the 5-ad limit. Try again in '+formatTime(wait)+'.');
   return;
  }
- btn.disabled=true;btn.textContent='Loading ad…';
+ btn.disabled=true;btn.textContent='Loading rewarded ad…';
  try{
-  let monetagHandled=false;
-  try{monetagHandled=await watchMonetagFallback()}catch(e){}
-  if(monetagHandled===true)return;
-  if(!window.Adsgram)throw new Error('No rewarded ad provider is available');
-  if(!adsgramController)adsgramController=window.Adsgram.init({blockId:'65741'});
-  await adsgramController.show();
-  await new Promise(resolve=>setTimeout(resolve,2500));await refreshBalance();
-  if(Number(accountState&&accountState.ads_count||0)>before)notify('Success! +50 DROP added.');
-  else notify('Ad completed; waiting for server confirmation.');
+  await watchMonetagFallback();
  }catch(e){
-  notify('No rewarded ad is available right now. Please try again later.');
+  notify(e.message||'No rewarded ad is available right now. Please try again later.');
  }finally{
   btn.disabled=false;btn.textContent='Watch ad · +50 DROP';
  }
