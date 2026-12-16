@@ -250,6 +250,7 @@ function applyTheme(theme,save=true){
  if(save){try{localStorage.setItem('mydrop-theme',selected)}catch{}}
 }
 function toggleTheme(){applyTheme(document.body.classList.contains('light-theme')?'dark':'light')}
+applyTheme(getSavedTheme(),false);
 function renderSettings(){
  const user=(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user)||authedUser||{};
  const first=[user.first_name,user.last_name].filter(Boolean).join(' ').trim();
