@@ -220,6 +220,25 @@ async function telegram(env, method, payload) {
     method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload),signal:AbortSignal.timeout(6000)
   });
 }
+async function creditReadyMonetagEvents(env, telegramId, bridgeUrl) {
+  if (!env.PAYMENTS_DB || !safeBridge(bridgeUrl)) return;
+  const ready = await env.PAYMENTS_DB.prepare("SELECT ymid FROM monetag_ad_events WHERE telegram_id=? AND status='ready' ORDER BY created_at ASC LIMIT 10").bind(String(telegramId)).all();
+  for (const row of (ready.results || [])) {
+    const lock = await env.PAYMENTS_DB.prepare("UPDATE monetag_ad_events SET status='processing' WHERE ymid=? AND telegram_id=? AND status='ready'").bind(row.ymid,String(telegramId)).run();
+    if (Number(lock?.meta?.changes || 0) !== 1) continue;
+    try {
+      const result = await queued(String(telegramId), () => bridge(bridgeUrl,String(telegramId),{type:"credit_monetag_ad",ymid:row.ymid}));
+      if (result.credited === true || result.duplicate === true) {
+        await env.PAYMENTS_DB.prepare("UPDATE monetag_ad_events SET status='credited',credited_at=? WHERE ymid=? AND status='processing'").bind(Math.floor(Date.now()/1000),row.ymid).run();
+      } else {
+        const status = result.code === "ads_limit" ? "limit_reached" : "ready";
+        await env.PAYMENTS_DB.prepare("UPDATE monetag_ad_events SET status=? WHERE ymid=? AND status='processing'").bind(status,row.ymid).run();
+      }
+    } catch (e) {
+      await env.PAYMENTS_DB.prepare("UPDATE monetag_ad_events SET status='ready' WHERE ymid=? AND status='processing'").bind(row.ymid).run();
+    }
+  }
+}
 async function handleApi(request, env, url) {
   const method=request.method, path=url.pathname;
   if (method==="GET" && path==="/health") return json({ok:true,service:"my-drop-backend"});
@@ -360,6 +379,7 @@ async function handleApi(request, env, url) {
     try {
       const b=await bodyJson(request), user=await verifyInitData(b.initData,env.TELEGRAM_BOT_TOKEN);
       if (!user) return json({ok:false,error:"Invalid or expired Telegram initData"},401);
+      await creditReadyMonetagEvents(env,user.id,b.bridgeUrl);
       const s=await queued(user.id,()=>bridge(b.bridgeUrl,user.id,{type:"get_state"}));
       if (!Number.isFinite(Number(s.balance))) return json({ok:false,error:"Balance service returned an invalid balance"},502);
       return json({ok:true,balance:Number(s.balance),last_farm_at:Number(s.last_farm_at||0),last_daily_at:Number(s.last_daily_at||0),
