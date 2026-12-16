@@ -423,17 +423,22 @@ async function watchRewardedAd(){
  const before=Number(accountState&&accountState.ads_count||0);
  const adsLimit=Math.max(5,Number(accountState&&accountState.ads_limit||5));
  if(before>=adsLimit){notify('You have reached your '+adsLimit+'-ad limit for this 4-hour cycle.');return}
- btn.disabled=true;btn.textContent='Loading ad…';
+ btn.disabled=true;btn.textContent='Loading Monetag…';
  try{
-  // Adsgram is the primary provider. Any Adsgram load/show error is kept
-  // quiet and Monetag is tried automatically as the fallback.
-  let adsgramCompleted=false;adsgramNoFill=false;adsgramSkipped=false;
-  if(window.Adsgram){
+  // Monetag is always attempted first. Adsgram is only a backup when
+  // Monetag cannot be loaded or its request fails before an ad is served.
+  let monetagResult;
+  try{
+   monetagResult=await showMonetagFallback();
+  }catch(monetagError){
+   // Do not let Adsgram's own no-fill alert interrupt the backup attempt.
+   if(!window.Adsgram)throw monetagError;
+   btn.textContent='Trying backup ad…';
+   let adsgramCompleted=false;
+   adsgramNoFill=false;adsgramSkipped=false;
    try{
     if(!adsgramController)initAdsgramController();
-    adsgramNoFill=false;adsgramSkipped=false;
-    // Defensive guard: suppress Adsgram's native "no ads" alert as well as
-    // its SDK event alert, so the Monetag fallback can start unobstructed.
+    if(!adsgramController)throw new Error('Adsgram SDK unavailable');
     const restoreAdsgramAlerts=silenceAdsgramNoFillAlerts();
     try{
      const adsgramResult=await adsgramController.show();
@@ -441,51 +446,42 @@ async function watchRewardedAd(){
      adsgramCompleted=true;
     }finally{restoreAdsgramAlerts();}
    }catch(adsgramError){
-    // A user skip is not a provider no-fill: do not force another ad on them.
     if(adsgramSkipped){
      notify('Ad not completed. Watch the full ad to earn +50 DROP.');
      return;
     }
-    // No-fill and other provider failures quietly continue to Monetag.
+    throw new Error('Neither Monetag nor Adsgram could serve an ad.');
    }
-  }
-  if(adsgramCompleted){
-   notify('Ad completed. Waiting for reward confirmation…');
-   try{
+   if(adsgramCompleted){
+    notify('Backup ad completed. Waiting for reward confirmation…');
     await new Promise(resolve=>setTimeout(resolve,2500));
     await refreshBalance();
     const after=Number(accountState&&accountState.ads_count||0);
     if(after>before)notify('Success! +50 DROP added to your balance.');
     else notify('Ad completed. Reward confirmation is still pending; check your balance shortly.');
-   }catch(balanceError){
-    notify('Ad completed. Reward confirmation is still pending; check your balance shortly.');
+    return;
    }
-   return;
   }
-  btn.textContent='Loading ad…';
-  const fallback=await showMonetagFallback();
-  if(fallback.nonValued){
+  if(monetagResult.nonValued){
    notify('This ad did not qualify for a reward. Please try again later.');
-  }else if(fallback.claim?.credited){
-   notify('Success! +'+(fallback.claim.reward||50)+' DROP added to your balance.');
+  }else if(monetagResult.claim?.credited){
+   notify('Success! +'+(monetagResult.claim.reward||50)+' DROP added to your balance.');
    await refreshBalance();
-  }else if(fallback.claim?.status==='limit_reached'){
+  }else if(monetagResult.claim?.status==='limit_reached'){
    notify('You have reached your rewarded-ad limit for this cycle.');
-  }else if(fallback.claim?.status==='non_valued'){
+  }else if(monetagResult.claim?.status==='non_valued'){
    notify('This ad did not qualify for a reward. Please try again later.');
   }else{
-   notify('Ad completed. Reward confirmation is pending; check your balance shortly.');
+   notify('Monetag ad completed. Reward confirmation is pending; check your balance shortly.');
    await refreshBalance();
   }
  }catch(e){
-  // Only show an availability message after both providers fail.
   notify('Ads are not available right now. Please try again later.');
   if(status)status.textContent='Ads are not available right now. Please try again later.';
  }finally{
   btn.disabled=false;btn.textContent='Watch ad · +50 DROP';
  }
 }
-
 async function createAdsPaymentInvoice(){
  const btn=document.getElementById('createAdsInvoiceButton'),box=document.getElementById('adsPaymentInvoice');
  if(!currentInitData){notify('Open My Drop inside Telegram to create a payment invoice.');return}
