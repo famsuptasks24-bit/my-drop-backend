@@ -124,7 +124,7 @@
 </section>
 <section class="page" id="quests"><div class="section-head"><h2>Quests & rewards</h2><span class="hint">EARN MORE DROP</span></div>
 <div class="quest"><div class="quest-ico">📅</div><div class="quest-copy"><b>Daily check-in</b><small id="dailyQuestStatus">Claim your daily reward · +50 DROP</small></div><button class="secondary" id="dailyQuestButton" onclick="claimReward('claim_daily')">Claim +50</button></div>
-<div class="quest"><div class="quest-ico">📣</div><div class="quest-copy"><b>Join our Telegram channel</b><small>Join @mydropfarm · +50 DROP · one-time reward</small></div><button class="secondary" id="channelQuestButton" onclick="claimChannelQuest()">Verify</button></div>
+<div class="quest"><div class="quest-ico">📣</div><div class="quest-copy"><b>Join our Telegram channel</b><small id="channelQuestStatus">Join @mydropfarm · +50 DROP · one-time reward</small></div><div style="display:flex;flex-direction:column;gap:6px;flex:none"><a class="secondary" id="channelFollowButton" href="https://t.me/mydropfarm" target="_blank" rel="noopener noreferrer" style="text-decoration:none;text-align:center;padding:9px 12px">Follow</a><button class="secondary" id="channelQuestButton" onclick="claimChannelQuest()" style="padding:9px 12px">Verify</button></div></div>
 <div class="quest"><div class="quest-ico">𝕏</div><div class="quest-copy"><b>Follow My Drop on X</b><small>Social quest · reward to be confirmed</small></div><span class="pill">Soon</span></div>
 <div class="quest"><div class="quest-ico">🤝</div><div class="quest-copy"><b>Partner missions</b><small>Discover community tasks</small></div><span class="pill">Soon</span></div>
 <div class="wallet" style="margin-top:14px"><b>🏆 Your quest progress</b><p>Complete verified activities to grow your DROP balance. Daily check-in can be claimed once every 24 hours. Channel membership is a one-time quest.</p><div class="row-between"><span>Daily check-in</span><span id="dailyQuestProgress">Ready to claim</span></div><div class="progress"><i id="dailyQuestBar" style="width:0%"></i></div><div class="row-between"><span>Rewards are credited to your live balance</span><span>+50 DROP daily</span></div></div><div class="notice">Quest rewards are credited only after server verification. Your daily check-in is shared with the Home daily bonus, so you cannot claim twice in one day.</div><div class="wallet" id="adminChannelPanel" style="display:none;margin-top:14px"><b>🛠 Admin · Channel settings</b><p>Configured quest channel: <strong id="adminChannelName">@mydropfarm</strong></p><button class="secondary" onclick="checkAdminChannel()">Check bot administrator status</button><p id="adminChannelStatus" class="muted">Only the project admin can see this panel.</p></div></section>
@@ -311,14 +311,24 @@ async function checkAdsPaymentStatus(){
  }catch(e){console.warn('Payment status check failed',e)}
 }
 
+function renderChannelQuestClaimed(){
+ const btn=document.getElementById('channelQuestButton'),follow=document.getElementById('channelFollowButton'),status=document.getElementById('channelQuestStatus');
+ if(btn){btn.textContent='Claimed';btn.disabled=true;btn.style.opacity='.65'}
+ if(follow)follow.style.display='none';
+ if(status)status.textContent='Membership verified · +50 DROP claimed';
+}
+async function loadChannelQuestStatus(){
+ try{const d=await postJson('/api/channel-quest/status',{initData:currentInitData});if(d.claimed)renderChannelQuestClaimed()}catch(e){console.warn('Channel quest status unavailable',e)}
+}
 async function claimChannelQuest(){
- const btn=document.getElementById('channelQuestButton');btn.disabled=true;
+ const btn=document.getElementById('channelQuestButton');if(!btn||btn.disabled)return;btn.disabled=true;btn.textContent='Verifying…';
  try{
   const d=await postJson('/api/action',{initData:currentInitData,bridgeUrl,action:'claim_channel'});
-  if(d.success)notify('Verified! +'+d.reward+' DROP added to your balance.');
-  else if(d.code==='already_claimed')notify('You have already claimed this channel quest.');
+  if(d.success){renderChannelQuestClaimed();notify('Verified! +'+d.reward+' DROP added to your balance.');}
+  else if(d.code==='already_claimed'){renderChannelQuestClaimed();notify('This channel reward was already claimed.');}
+  else{btn.disabled=false;btn.textContent='Verify'}
   await refreshBalance();
- }catch(e){notify(e.message)}finally{btn.disabled=false}
+ }catch(e){btn.disabled=false;btn.textContent='Verify';notify(e.message)}
 }
 function escapeTaskText(value){return String(value??"").replace(/[&<>"']/g,function(ch){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]})}
 async function loadTasks(){
@@ -369,7 +379,7 @@ async function boot(){
   document.getElementById('profile').textContent=data.user.first_name||'My Drop miner';
   document.getElementById('authStatus').textContent='Telegram account verified';
   if(bootRetryTimer){clearTimeout(bootRetryTimer);bootRetryTimer=null}
-  await Promise.all([refreshBalance(),loadReferralLink()]);
+  await Promise.all([refreshBalance(),loadReferralLink(),loadChannelQuestStatus()]);
  }catch(e){
   document.getElementById('profile').textContent=e.status===401?'Session expired':'Connecting…';
   document.getElementById('authStatus').textContent=e.status===401?'Please reopen My Drop from Telegram':'Waiting for the server to respond';
