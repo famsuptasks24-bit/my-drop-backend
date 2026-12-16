@@ -333,14 +333,28 @@ async function watchRewardedAd(){
  try{
   // Adsgram is the primary provider. Any Adsgram load/show error is kept
   // quiet and Monetag is tried automatically as the fallback.
-  let adsgramCompleted=false;
+  let adsgramCompleted=false,adsgramNoFill=false,adsgramSkipped=false;
   if(window.Adsgram){
    try{
-    if(!adsgramController)adsgramController=window.Adsgram.init({blockId:'65741'});
-    await adsgramController.show();
+    if(!adsgramController){
+     adsgramController=window.Adsgram.init({blockId:'65741'});
+     // Adsgram otherwise displays its own "There are currently no ads to display"
+     // alert. Handle the no-fill event silently so Monetag can be tried instead.
+     adsgramController.addEventListener('onBannerNotFound',()=>{adsgramNoFill=true;});
+     adsgramController.addEventListener('onSkip',()=>{adsgramSkipped=true;});
+     adsgramController.addEventListener('onError',()=>{});
+    }
+    adsgramNoFill=false;adsgramSkipped=false;
+    const adsgramResult=await adsgramController.show();
+    if(adsgramResult?.error||adsgramResult?.done===false)throw adsgramResult;
     adsgramCompleted=true;
    }catch(adsgramError){
-    // Keep provider errors quiet and try Monetag only when Adsgram did not complete.
+    // A user skip is not a provider no-fill: do not force another ad on them.
+    if(adsgramSkipped){
+     notify('Ad not completed. Watch the full ad to earn +50 DROP.');
+     return;
+    }
+    // No-fill and other provider failures quietly continue to Monetag.
    }
   }
   if(adsgramCompleted){
