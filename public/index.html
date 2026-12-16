@@ -147,8 +147,26 @@
 </section>
 <section class="page" id="squad"><div class="section-head"><h2>Your squad</h2><span class="hint">INVITE & GROW</span></div><div class="hero" style="margin-bottom:14px"><div class="eyebrow">Referral reward</div><div class="balance" style="font-size:34px">+250 <small>DROP</small></div><div class="sub">Earn +250 DROP for each new verified referral, plus 15% of their eligible farming and daily rewards.</div></div><div class="wallet"><b>🔗 Your invitation link</b><p>Share your personal link. A new user must start the bot through it; successful referrals earn +250 DROP once.</p><div class="refbox" id="refLink">Waiting for account connection…</div><button class="primary full" onclick="copyReferral()">Copy invite link</button></div><div class="section-head"><h2>Referral stats</h2></div><div class="stats"><div class="stat"><strong id="refCount">0</strong><span>Friends invited</span></div><div class="stat"><strong id="refEarned">0 DROP</strong><span>Referral rewards</span></div></div></section>
 <section class="page" id="wallet"><div class="section-head"><h2>Airdrop & wallet</h2><span class="hint">TON NETWORK</span></div><div class="wallet"><div style="font-size:27px">👛</div><b>Connect your TON wallet</b><p>Save your TON wallet address for future DROP distribution. Wallet connection and on-chain distribution are not active yet.</p><input class="input" id="walletAddress" placeholder="Enter your TON wallet address" autocomplete="off"><button class="primary full" id="walletButton" onclick="saveWallet()">Save TON wallet</button></div><div class="section-head"><h2>Distribution status</h2></div><div class="quest"><div class="quest-ico">🪙</div><div class="quest-copy"><b>$DROP token</b><small>TON Jetton deployment pending</small></div><span class="pill">Upcoming</span></div><div class="quest"><div class="quest-ico">🛡️</div><div class="quest-copy"><b>Balance records</b><small>Recorded in your Bots.Business account</small></div><span class="pill">Setup</span></div><div class="notice">Never share your wallet seed phrase or private keys. My Drop will never ask for them.</div></section>
+<section class="page" id="settings">
+<div class="section-head"><h2>Settings</h2><span class="hint">YOUR ACCOUNT</span></div>
+<div class="wallet">
+ <div style="display:flex;align-items:center;gap:12px">
+  <div class="quest-ico" style="width:46px;height:46px;border-radius:14px;font-size:22px">⚙️</div>
+  <div class="quest-copy"><b id="settingsName">My Drop account</b><small id="settingsUsername">Telegram profile</small></div>
+ </div>
+ <div class="row-between" style="margin-top:18px"><span>Telegram ID</span><b id="settingsTelegramId" style="color:var(--white)">—</b></div>
+ <div class="row-between" style="margin-top:12px"><span>Account status</span><b style="color:var(--green)">Connected in Mini App</b></div>
+</div>
+<div class="section-head"><h2>App preferences</h2></div>
+<div class="quest"><div class="quest-ico">🌙</div><div class="quest-copy"><b>Appearance</b><small>Dark theme</small></div><span class="pill">Default</span></div>
+<div class="quest"><div class="quest-ico">🔔</div><div class="quest-copy"><b>Notifications</b><small>Managed by Telegram</small></div><span class="pill">Telegram</span></div>
+<div class="section-head"><h2>Help & safety</h2></div>
+<div class="wallet"><b>🔐 Keep your account safe</b><p>Never share your Telegram login code, wallet seed phrase, or private keys. My Drop support will never ask for them.</p><button class="secondary full" onclick="if(tg&&tg.openTelegramLink)tg.openTelegramLink('https://t.me/mydropfarm')">Open My Drop Telegram</button></div>
+<button class="secondary full" onclick="location.reload()">↻ Refresh app</button>
+<p class="muted" style="text-align:center;font-size:11px;margin:18px 0 8px">My Drop · $DROP</p>
+</section>
 </main>
-<nav class="nav"><button class="active" data-page="home"><span>⌂</span>Home</button><button data-page="quests"><span>✦</span>Quests</button><button data-page="tasks"><span>☷</span>Tasks</button><button data-page="squad"><span>♧</span>Squad</button><button data-page="wallet"><span>◈</span>Wallet</button></nav>
+<nav class="nav"><button class="active" data-page="home"><span>⌂</span>Home</button><button data-page="quests"><span>✦</span>Quests</button><button data-page="tasks"><span>☷</span>Tasks</button><button data-page="squad"><span>♧</span>Squad</button><button data-page="wallet"><span>◈</span>Wallet</button><button data-page="settings"><span>⚙</span>Settings</button></nav>
 <script>
 const tg=window.Telegram&&window.Telegram.WebApp;let authedUser=null;let currentInitData="";const bridgeUrl=new URLSearchParams(location.search).get("bridge")||"";let accountState=null;let adsgramController=null;
 let activePaymentInvoice=null;
@@ -162,7 +180,15 @@ function notifyReferral(count,reward){
  if(tg&&tg.HapticFeedback)tg.HapticFeedback.notificationOccurred('success');
 }
 function notify(message){const old=document.querySelector('.toast');if(old)old.remove();const el=document.createElement('div');el.className='toast';el.textContent=message;document.body.appendChild(el);setTimeout(()=>el.remove(),3200)}
-document.querySelectorAll('.nav button').forEach(btn=>btn.addEventListener('click',()=>{document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x===btn));document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===btn.dataset.page));if(btn.dataset.page==='tasks'&&currentInitData)loadTasks();if(tg&&tg.HapticFeedback)tg.HapticFeedback.selectionChanged()}));
+function renderSettings(){
+ const user=(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user)||authedUser||{};
+ const first=[user.first_name,user.last_name].filter(Boolean).join(' ').trim();
+ const name=document.getElementById('settingsName'),username=document.getElementById('settingsUsername'),id=document.getElementById('settingsTelegramId');
+ if(name)name.textContent=first||'My Drop account';
+ if(username)username.textContent=user.username?'@'+user.username:'Telegram profile';
+ if(id)id.textContent=user.id?String(user.id):'Unavailable outside Telegram';
+}
+document.querySelectorAll('.nav button').forEach(btn=>btn.addEventListener('click',()=>{document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x===btn));document.querySelectorAll('.page').forEach(x=>x.classList.toggle('active',x.id===btn.dataset.page));if(btn.dataset.page==='tasks'&&currentInitData)loadTasks();if(btn.dataset.page==='settings')renderSettings();if(tg&&tg.HapticFeedback)tg.HapticFeedback.selectionChanged()}));
 async function postJson(path,payload){
  const retryable=path==='/api/auth'||path==='/api/balance'||path==='/api/tasks';
  const waits=[0,1000,2000,4000,7000,10000,10000,10000];let lastError;
