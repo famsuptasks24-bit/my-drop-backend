@@ -221,6 +221,22 @@ body.light-theme .theme-switch{background:#e8f1ff;color:#24558f;border-color:#c7
 <nav class="nav"><button class="active" data-page="home"><span>⌂</span>Home</button><button data-page="quests"><span>✦</span>Quests</button><button data-page="tasks"><span>☷</span>Tasks</button><button data-page="squad"><span>♧</span>Squad</button><button data-page="wallet"><span>◈</span>Wallet</button><button data-page="settings"><span>⚙</span>Settings</button></nav>
 <script>
 const tg=window.Telegram&&window.Telegram.WebApp;let authedUser=null;let currentInitData="";const bridgeUrl=new URLSearchParams(location.search).get("bridge")||"";let accountState=null;let adsgramController=null;
+let adsgramNoFill=false,adsgramSkipped=false;
+function initAdsgramController(){
+ if(adsgramController||!window.Adsgram)return;
+ try{
+  adsgramController=window.Adsgram.init({blockId:'65741'});
+  // Subscribe before the first show(): Adsgram displays its own no-fill
+  // popup only when these event handlers are absent.
+  adsgramController.addEventListener('onBannerNotFound',()=>{adsgramNoFill=true;});
+  adsgramController.addEventListener('onNonStopShow',()=>{adsgramNoFill=true;});
+  adsgramController.addEventListener('onTooLongSession',()=>{adsgramNoFill=true;});
+  adsgramController.addEventListener('onSkip',()=>{adsgramSkipped=true;});
+  adsgramController.addEventListener('onError',()=>{});
+ }catch(error){adsgramController=null;}
+}
+initAdsgramController();
+if(!window.Adsgram)window.addEventListener('load',initAdsgramController,{once:true});
 let activePaymentInvoice=null;
 let paymentPollTimer=null;
 function notifyReferral(count,reward){
@@ -411,19 +427,10 @@ async function watchRewardedAd(){
  try{
   // Adsgram is the primary provider. Any Adsgram load/show error is kept
   // quiet and Monetag is tried automatically as the fallback.
-  let adsgramCompleted=false,adsgramNoFill=false,adsgramSkipped=false;
+  let adsgramCompleted=false;adsgramNoFill=false;adsgramSkipped=false;
   if(window.Adsgram){
    try{
-    if(!adsgramController){
-     adsgramController=window.Adsgram.init({blockId:'65741'});
-     // Adsgram shows a built-in Telegram alert when these events have no
-     // subscribers. Register all alert-producing events before the first show.
-     adsgramController.addEventListener('onBannerNotFound',()=>{adsgramNoFill=true;});
-     adsgramController.addEventListener('onNonStopShow',()=>{adsgramNoFill=true;});
-     adsgramController.addEventListener('onTooLongSession',()=>{adsgramNoFill=true;});
-     adsgramController.addEventListener('onSkip',()=>{adsgramSkipped=true;});
-     adsgramController.addEventListener('onError',()=>{});
-    }
+    if(!adsgramController)initAdsgramController();
     adsgramNoFill=false;adsgramSkipped=false;
     // Defensive guard: suppress Adsgram's native "no ads" alert as well as
     // its SDK event alert, so the Monetag fallback can start unobstructed.
