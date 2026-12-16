@@ -288,20 +288,28 @@ async function watchRewardedAd(){
  try{
   // Adsgram is the primary provider. Any Adsgram load/show error is kept
   // quiet and Monetag is tried automatically as the fallback.
+  let adsgramCompleted=false;
   if(window.Adsgram){
    try{
     if(!adsgramController)adsgramController=window.Adsgram.init({blockId:'65741'});
     await adsgramController.show();
-    notify('Ad completed. Waiting for reward confirmation…');
+    adsgramCompleted=true;
+   }catch(adsgramError){
+    // Keep provider errors quiet and try Monetag only when Adsgram did not complete.
+   }
+  }
+  if(adsgramCompleted){
+   notify('Ad completed. Waiting for reward confirmation…');
+   try{
     await new Promise(resolve=>setTimeout(resolve,2500));
     await refreshBalance();
     const after=Number(accountState&&accountState.ads_count||0);
     if(after>before)notify('Success! +50 DROP added to your balance.');
     else notify('Ad completed. Reward confirmation is still pending; check your balance shortly.');
-    return;
-   }catch(adsgramError){
-    // Do not expose Adsgram's provider error; try Monetag instead.
+   }catch(balanceError){
+    notify('Ad completed. Reward confirmation is still pending; check your balance shortly.');
    }
+   return;
   }
   btn.textContent='Loading ad…';
   const fallback=await showMonetagFallback();
